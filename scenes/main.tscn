@@ -1,0 +1,106 @@
+[gd_scene load_steps=16 format=3]
+
+[ext_resource type="Shader" path="res://shaders/starfield_sky.gdshader" id="1_sky_shader"]
+[ext_resource type="Script" path="res://scripts/game_manager.gd" id="2_game_mgr"]
+[ext_resource type="Script" path="res://scripts/camera_rig.gd" id="3_cam_rig"]
+[ext_resource type="Script" path="res://scripts/astronaut_controller.gd" id="4_astronaut"]
+[ext_resource type="Script" path="res://scripts/ink_manager.gd" id="5_ink_mgr"]
+[ext_resource type="Script" path="res://scripts/universe_manager.gd" id="6_universe_mgr"]
+[ext_resource type="Script" path="res://scripts/fx_manager.gd" id="7_fx_mgr"]
+[ext_resource type="Script" path="res://scripts/audio_manager.gd" id="8_audio_mgr"]
+[ext_resource type="Script" path="res://scripts/background_parallax.gd" id="9_parallax"]
+[ext_resource type="Script" path="res://scripts/hud_controller.gd" id="10_hud"]
+[ext_resource type="Script" path="res://scripts/obstacle_manager.gd" id="11_obs_mgr"]
+[ext_resource type="Script" path="res://scripts/progression_manager.gd" id="12_prog_mgr"]
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_sky"]
+shader = ExtResource("1_sky_shader")
+shader_parameter/zenith_color = Color(0.014, 0.016, 0.055, 1)
+shader_parameter/horizon_color = Color(0.035, 0.03, 0.11, 1)
+shader_parameter/nebula_primary = Color(0.18, 0.08, 0.36, 1)
+shader_parameter/nebula_secondary = Color(0.04, 0.22, 0.34, 1)
+shader_parameter/star_density = 135.0
+shader_parameter/twinkle_speed = 2.4
+
+[sub_resource type="Sky" id="Sky_cosmos"]
+sky_material = SubResource("ShaderMaterial_sky")
+
+[sub_resource type="Environment" id="Environment_starlight"]
+background_mode = 2
+sky = SubResource("Sky_cosmos")
+ambient_light_source = 2
+ambient_light_color = Color(0.24, 0.28, 0.54, 1)
+ambient_light_energy = 0.95
+tonemap_mode = 3
+tonemap_exposure = 1.05
+glow_enabled = true
+glow_intensity = 0.62
+glow_strength = 0.92
+glow_bloom = 0.12
+glow_blend_mode = 1
+glow_hdr_threshold = 1.2
+glow_hdr_scale = 1.65
+
+[node name="Main" type="Node3D"]
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment_starlight")
+
+[node name="KeyLight" type="DirectionalLight3D" parent="."]
+transform = Transform3D(0.866025, -0.25, 0.433013, 0, 0.866025, 0.5, -0.5, -0.433013, 0.75, 0, 12, 10)
+light_color = Color(1, 0.94, 0.84, 1)
+light_energy = 1.75
+
+[node name="RimLight" type="DirectionalLight3D" parent="."]
+transform = Transform3D(-0.819152, 0.286788, -0.496732, 0, 0.866025, 0.5, 0.573576, 0.409576, -0.709406, 0, -8, -10)
+light_color = Color(0.35, 0.8, 1, 1)
+light_energy = 1.15
+
+[node name="CameraRig" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 5.6, 0, 17.5)
+script = ExtResource("3_cam_rig")
+
+[node name="Camera3D" type="Camera3D" parent="CameraRig"]
+fov = 52.0
+far = 220.0
+
+[node name="Astronaut" type="CharacterBody3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.35, 0)
+script = ExtResource("4_astronaut")
+
+[node name="InkManager" type="Node3D" parent="."]
+script = ExtResource("5_ink_mgr")
+
+[node name="UniverseManager" type="Node3D" parent="."]
+script = ExtResource("6_universe_mgr")
+
+[node name="ObstacleManager" type="Node3D" parent="."]
+script = ExtResource("11_obs_mgr")
+
+[node name="ProgressionManager" type="Node" parent="."]
+script = ExtResource("12_prog_mgr")
+
+[node name="FXManager" type="Node3D" parent="."]
+script = ExtResource("7_fx_mgr")
+
+[node name="BackgroundParallax" type="Node3D" parent="."]
+script = ExtResource("9_parallax")
+
+[node name="AudioManager" type="Node" parent="."]
+script = ExtResource("8_audio_mgr")
+
+[node name="HUD" type="CanvasLayer" parent="."]
+script = ExtResource("10_hud")
+
+[node name="GameManager" type="Node" parent="."]
+script = ExtResource("2_game_mgr")
+astronaut_path = NodePath("../Astronaut")
+ink_manager_path = NodePath("../InkManager")
+universe_manager_path = NodePath("../UniverseManager")
+obstacle_manager_path = NodePath("../ObstacleManager")
+progression_manager_path = NodePath("../ProgressionManager")
+camera_rig_path = NodePath("../CameraRig")
+fx_manager_path = NodePath("../FXManager")
+audio_manager_path = NodePath("../AudioManager")
+parallax_path = NodePath("../BackgroundParallax")
+hud_path = NodePath("../HUD")

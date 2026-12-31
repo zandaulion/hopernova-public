@@ -1,0 +1,100 @@
+name: iOS TestFlight
+
+# Started by pushing to the testflight branch. The Apple key lives in the testflight
+# environment, which only that branch may use. Mac time is the expensive part, so the export
+# happens on Linux and the Mac only compiles and uploads.
+# A commit whose message contains [store page] builds nothing.
+# In your own copy: docs/BUILD_APPS.md. Set the variables APP_NAME, APP_ID, HOPERNOVA_SERVER
+# (and HOPERNOVA_PLAY_URL) and the four secrets, then run it from the Actions tab.
+on:
+  push:
+    branches:
+      - testflight
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-testflight
+
+env:
+  GODOT_BASE: https://github.com/godotengine/godot/releases/download/4.8-stable
+  GODOT_SHA512: 3b56f9fe8f0ea24c9af9ed820d6f7897664aef4aa0fba5fa8cfc2ed6022782bba1a7a1ca69b940e680b0e942b3e154c651db1609c9eb9c96f31f2fad8352193b
+  TEMPLATES_SHA512: 1a9f118018565249d83751c9278940b08c1c00bf5c02951a55741a122cefed497fe7178832ec3818b3887f7adab03b0e4f07b0526080325292d2a08679f7e307
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: testflight
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: node tools/ios-check-key.mjs
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY: ${{ secrets.ASC_KEY }}
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APP_ID: ${{ vars.APP_ID }}
+
+  export:
+    if: ${{ !contains(github.event.head_commit.message, '[store page]') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Get Godot 4.8 and its iOS template
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o godot.zip "$GODOT_BASE/Godot_v4.8-stable_linux.x86_64.zip"
+          curl -fsSL --retry 3 -o templates.tpz "$GODOT_BASE/Godot_v4.8-stable_export_templates.tpz"
+          printf '%s  %s\n' "$GODOT_SHA512" godot.zip "$TEMPLATES_SHA512" templates.tpz | sha512sum -c -
+          unzip -q godot.zip -d godot
+          dir="$HOME/.local/share/godot/export_templates/4.8.stable"
+          mkdir -p "$dir"
+          unzip -qj templates.tpz templates/ios.zip templates/version.txt -d "$dir"
+          rm templates.tpz
+          echo "GODOT_BIN=$RUNNER_TEMP/godot/Godot_v4.8-stable_linux.x86_64" >> "$GITHUB_ENV"
+      - name: Export the Xcode project
+        run: tools/build-ios.sh
+        env:
+          HOPERNOVA_SERVER: ${{ vars.HOPERNOVA_SERVER || (github.repository_owner == 'zandaulion' && 'wss://play.hopernova.space/') || '' }}
+          HOPERNOVA_PLAY_URL: ${{ vars.HOPERNOVA_PLAY_URL }}
+          APP_NAME: ${{ vars.APP_NAME }}
+          APP_ID: ${{ vars.APP_ID }}
+          APP_VERSION: ${{ vars.APP_VERSION }}
+          APP_STRICT: ${{ github.repository_owner != 'zandaulion' && '1' || '' }}
+      - run: tar -czf "$RUNNER_TEMP/ios.tgz" -C build ios
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: xcode-project
+          path: ${{ runner.temp }}/ios.tgz
+          compression-level: 0
+          retention-days: 1
+
+  upload:
+    needs: [check, export]
+    runs-on: macos-26
+    timeout-minutes: 30
+    environment: testflight
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: xcode-project
+          path: ${{ runner.temp }}
+      - run: mkdir -p build && tar -xzf "$RUNNER_TEMP/ios.tgz" -C build
+      - run: tools/ios-testflight.sh
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY: ${{ secrets.ASC_KEY }}
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          BUILD_NUMBER: ${{ github.run_number }}

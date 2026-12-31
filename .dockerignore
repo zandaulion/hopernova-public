@@ -1,0 +1,15 @@
+.git
+.godot
+.github
+build
+android
+store
+site
+tests
+server/.env
+**/*.apk
+**/*.aab
+app.env
+net_server.cfg
+docs
+public

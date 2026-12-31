@@ -1,0 +1,20 @@
+# Godot 4 generated cache
+.godot/
+
+# Build outputs & local signing links
+build/
+*.apk
+*.aab
+*.pck
+keystore.properties
+local.properties
+*.tmp
+
+# Settings of your own builds and server
+app.env
+net_server.cfg
+server/.env
+
+# Gradle project installed from the export templates (tools/build-aab.sh)
+android/
+__pycache__/

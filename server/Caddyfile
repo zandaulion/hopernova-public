@@ -1,0 +1,14 @@
+{
+	admin off
+	email {$CONTACT_EMAIL}
+	# No visitor's address in the log: these messages would have it.
+	log {
+		exclude http.log.error http.handlers.reverse_proxy
+	}
+}
+
+{$DOMAIN} {
+	reverse_proxy web:8080
+	header -Server
+	header Strict-Transport-Security max-age=31536000
+}

@@ -1,0 +1,99 @@
+extends "res://tests/test_case.gd"
+
+# The redesigned menus fit the smallest layout (1280×720) in every language: the title's
+# bottom-right column, How to play, the friends screen, the letter pad and the lobby (4 and 10 pilots,
+# host and guest). Measured from minimum sizes, so it runs headless.
+
+var frame := 0
+var li := 0
+var langs: Array = []
+
+func _initialize() -> void:
+	for e in I18n.LANGUAGES:
+		langs.append(e[0])
+	root.size = Vector2i(1280, 720)
+	root.content_scale_size = Vector2i(1280, 720)
+	root.add_child((load("res://scenes/main.tscn") as PackedScene).instantiate())
+
+func page_of(screen: Control) -> Control:
+	return (screen.get_child(0) as Control).get_child(0) as Control # backdrop > margin > page
+
+## Everything visible inside `c` stays within the window.
+func inside(c: Control, what: String) -> void:
+	var view := Rect2(Vector2.ZERO, Vector2(1280, 720))
+	var worst := ""
+	var stack: Array = []
+	stack.append_array(c.get_children()) # the backdrop itself fills the window
+	while not stack.is_empty():
+		var n: Control = stack.pop_back()
+		if not n.is_visible_in_tree():
+			continue
+		var r := n.get_global_rect()
+		if r.size.x > 0 and not view.grow(1.0).encloses(r):
+			worst = "%s %s" % [n.get_class(), r]
+			break
+		for ch in n.get_children():
+			if ch is Control:
+				stack.append(ch)
+	check(worst == "", "%s: %s spills out of 1280x720: %s" % [langs[li], what, worst])
+
+var step := 0
+var people := [{"slot": 0, "name": "PLUCKY WALRUS", "ai": false, "color": 6}, {"slot": 1, "name": "MIGHTY HELIX", "ai": false, "color": 2}]
+var crowd: Array = []
+
+func _process(_d: float) -> bool:
+	frame += 1
+	var main = root.get_node_or_null("Main")
+	if main == null or frame < 10 or frame % 2 == 1:
+		return false
+	var hud = main.get_node("GameManager")._hud
+	var mh: MatchHud = hud.match_hud
+	if crowd.is_empty():
+		crowd = people.duplicate()
+		for i in range(4):
+			crowd.append({"slot": 2 + i, "name": "SNEAKY COMET", "ai": false, "color": 3 + i, "online": false})
+	if li >= langs.size():
+		done()
+		return false
+	# Each step measures what the one before it showed, then shows the next screen.
+	match step:
+		0:
+			# A headless window is 1280 square: hold each screen to a 1280x720 phone.
+			for bd in [hud._title_overlay, mh._menu, mh._pad, mh._lobby, hud.how_to]:
+				(bd as Control).set_anchors_preset(Control.PRESET_TOP_LEFT)
+				(bd as Control).size = Vector2(1280, 720)
+			I18n.set_language(langs[li])
+			hud.show_title_screen(true, 14, 40)
+		1:
+			inside(hud._title_overlay, "title")
+			hud.how_to.open()
+		2:
+			inside(hud.how_to.get_child(1), "how to play")
+			var least := INF
+			for sc in hud.how_to.scenes:
+				least = minf(least, sc.size.y)
+			check(least >= 104.0, "%s: how to play leaves room for its pictures (%.0f)" % [langs[li], least])
+			hud.how_to.close()
+			hud.hide_title_screen()
+			mh.show_menu("PLUCKY WALRUS")
+		3:
+			inside(mh._menu, "friends screen")
+			mh._open_pad()
+		4:
+			inside(mh._pad, "letter pad")
+			mh._close_pad(false)
+			mh.show_lobby("BALO")
+			mh.update_lobby(people, 0, 0, {"pilots": 4, "duration_s": 600, "goal": "race", "size": 3, "late_join": false})
+		5:
+			inside(mh._lobby, "lobby 4 host")
+			mh.update_lobby(crowd, 0, 0, {"pilots": 10, "duration_s": 600, "goal": "race", "size": 3, "late_join": false})
+		6:
+			inside(mh._lobby, "lobby 10 host")
+			mh.update_lobby(crowd, 0, 1, {"pilots": 10, "duration_s": 600, "goal": "race", "size": 3, "late_join": true})
+		7:
+			inside(mh._lobby, "lobby 10 guest")
+			mh.hide_all()
+			li += 1
+			step = -1
+	step += 1
+	return false

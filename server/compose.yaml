@@ -1,0 +1,89 @@
+# A Hopernova server of your own: match server + browser game + HTTPS.
+# ./setup.sh writes .env (every setting is explained in .env.example) and starts this;
+# ./check.sh tests it. See docs/SELF_HOSTING.md.
+name: hopernova
+
+x-safe: &safe
+  restart: unless-stopped
+  init: true
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: json-file
+    options: { max-size: 5m, max-file: "3" }
+
+services:
+  # The referee of every match. Only the web service can reach it.
+  game:
+    <<: *safe
+    image: ${GAME_IMAGE:-ghcr.io/zandaulion/hopernova-server}:${HOPERNOVA_VERSION:-latest}
+    build: { context: .., dockerfile: server/Dockerfile, target: game }
+    volumes:
+      - data:/data
+      - stats:/stats
+    tmpfs: ["/tmp", "/home/hopernova:uid=10001,gid=10001"]
+    networks: [inside]
+    mem_limit: 1g
+    cpus: ${GAME_CPUS:-2}
+    pids_limit: 128
+
+  # The browser game at /, and the way in to the match server at /ws with limits per visitor.
+  web:
+    stop_signal: SIGTERM # nginx would otherwise wait for every open match to end
+    <<: *safe
+    image: ${WEB_IMAGE:-ghcr.io/zandaulion/hopernova-web}:${HOPERNOVA_VERSION:-latest}
+    build: { context: .., dockerfile: server/Dockerfile, target: web }
+    depends_on: [game]
+    environment:
+      JOINS_PER_MINUTE: ${JOINS_PER_MINUTE:-60}
+      CONNECTIONS_PER_ADDRESS: ${CONNECTIONS_PER_ADDRESS:-40}
+      OPERATOR_NAME: ${OPERATOR_NAME:-}
+      CONTACT_EMAIL: ${CONTACT_EMAIL:-}
+    volumes:
+      - stats:/stats:ro
+    tmpfs: ["/tmp", "/etc/nginx/conf.d:uid=101,gid=101"]
+    ports:
+      - "${WEB_BIND:-127.0.0.1}:${WEB_PORT:-8080}:8080"
+    networks: [inside, outside]
+    mem_limit: 128m
+    pids_limit: 64
+
+  # MODE=domain: HTTPS with a free certificate, fetched and renewed by itself.
+  https:
+    <<: *safe
+    profiles: [domain]
+    image: docker.io/library/caddy:2-alpine
+    depends_on: [web]
+    cap_add: [NET_BIND_SERVICE]
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+      CONTACT_EMAIL: ${CONTACT_EMAIL:-}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+    tmpfs: ["/config", "/tmp"]
+    ports: ["80:80", "443:443", "443:443/udp"]
+    networks: [outside]
+    mem_limit: 256m
+
+  # MODE=tunnel: for a home without a public address (Cloudflare Tunnel, free).
+  tunnel:
+    <<: *safe
+    profiles: [tunnel]
+    image: docker.io/cloudflare/cloudflared:2026.12.2
+    depends_on: [web]
+    command: ["tunnel", "--no-autoupdate", "run"]
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
+    networks: [outside]
+    mem_limit: 256m
+
+networks:
+  inside: { internal: true }
+  outside: {}
+
+volumes:
+  data: {}
+  stats: {}
+  certificates: {}

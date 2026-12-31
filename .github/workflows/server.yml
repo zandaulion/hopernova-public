@@ -1,0 +1,94 @@
+name: Server package
+
+# Builds the two server images. On a change to them: starts the whole thing on a clean machine
+# with server/setup.sh and lets two players meet. On a version tag (v1.2.3): builds for Intel
+# and ARM, publishes the images to ghcr.io/<owner>/hopernova-server and -web, and attaches the
+# setup files and the browser game to the release.
+# The official images have the official sounds, so they are made in the private repository only;
+# its public copy (hopernova-public) never publishes any. A fork's have the stand-in sounds (docs/SOUNDS.md).
+on:
+  push:
+    branches: [main, "feature/**"]
+    paths: ["server/**", "scripts/net/**", "tools/build-web.sh", "tools/app-config.*", ".github/workflows/server.yml"]
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+  pull_request:
+    paths: ["server/**", "scripts/net/**", "tools/build-web.sh", "tools/app-config.*", ".github/workflows/server.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: server-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  try:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Build, start and play
+        run: server/setup.sh --yes --build --mode lan --operator "Test" --email test@example.org
+      - name: The limits hold
+        run: server/test-limits.sh
+      - if: failure()
+        run: cd server && docker compose ps -a && docker compose logs --tail 80
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v') && (github.repository_owner != 'zandaulion' || github.repository == 'zandaulion/hopernova')
+    needs: try
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: docker run --privileged --rm docker.io/tonistiigi/binfmt:qemu-v10.0.4@sha256:8f58e6214f4cc9dc83ce8f5acad1ece508eb6b20e696a8c1e9f274481982c541 --install arm64
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Build and publish for Intel and ARM
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          for pair in game:hopernova-server web:hopernova-web; do
+            image="ghcr.io/$owner/${pair#*:}"
+            docker buildx build --platform linux/amd64,linux/arm64 -f server/Dockerfile --target "${pair%%:*}" \
+              --label "org.opencontainers.image.version=$version" \
+              -t "$image:$version" -t "$image:latest" --push .
+          done
+      - name: Attach the files to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          mkdir -p "out/hopernova-server-$version" out/web
+          cp server/{compose.yaml,Caddyfile,.env.example,setup.sh,check.sh} docs/SELF_HOSTING.md docs/SOUNDS.md LICENSE LICENSE-ASSETS.md "out/hopernova-server-$version/"
+          sed -i "s/^HOPERNOVA_VERSION=.*/HOPERNOVA_VERSION=$version/" "out/hopernova-server-$version/.env.example"
+          sed -i "s#ghcr.io/zandaulion/#ghcr.io/$owner/#; /^    build: /d" "out/hopernova-server-$version/compose.yaml"
+          tar -czf "out/hopernova-server-$version.tar.gz" -C out "hopernova-server-$version"
+          id="$(docker create "ghcr.io/$owner/hopernova-web:$version")"
+          docker cp "$id:/usr/share/nginx/html" "out/web/hopernova-web-$version"
+          docker rm "$id"
+          cp LICENSE LICENSE-ASSETS.md assets/fonts/OFL-Noto.txt "out/web/hopernova-web-$version/"
+          (cd out/web && zip -qr "../hopernova-web-$version.zip" .)
+          (cd out && sha256sum ./*.tar.gz ./*.zip > SHA256SUMS)
+          if [[ -d public ]]; then
+            sounds="These packages have the official sounds. A game built from the source has simple stand-ins and sounds different: docs/SOUNDS.md."
+          else
+            sounds="Built with the sounds of this repository, not the official ones: docs/SOUNDS.md."
+          fi
+          notes="See docs/SELF_HOSTING.md to run a server of your own. $sounds"
+          gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+            || gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --draft --verify-tag --title "Hopernova $version" --notes "$notes"
+          gh release upload "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --clobber out/*.tar.gz out/*.zip out/SHA256SUMS

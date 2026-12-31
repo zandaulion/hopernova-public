@@ -1,0 +1,87 @@
+name: Build Android app
+
+# Your own Android app, built by GitHub: docs/BUILD_APPS.md. Run it from the Actions tab, or:
+#   gh workflow run android-app.yml -f name="My Star Game" -f id=org.example.mystargame -f server=wss://play.example.org/ws
+# Empty fields fall back to the repository variables APP_NAME, APP_ID, HOPERNOVA_SERVER and
+# HOPERNOVA_PLAY_URL. Signed with the ANDROID_KEYSTORE and ANDROID_KEYSTORE_PASSWORD secrets.
+on:
+  workflow_dispatch:
+    inputs:
+      name: { description: "App name (not Hopernova)", type: string }
+      id: { description: "App id, e.g. org.example.mystargame", type: string }
+      server: { description: "Match server, e.g. wss://play.example.org/ws", type: string }
+      play_url: { description: "Page with the browser game, for invite links (optional)", type: string }
+      version: { description: "Version (optional), e.g. 1.0.0", type: string }
+
+permissions:
+  contents: read
+
+env:
+  GODOT_BASE: https://github.com/godotengine/godot/releases/download/4.8-stable
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      APP_STRICT: "1"
+      APP_NAME: ${{ inputs.name || vars.APP_NAME }}
+      APP_ID: ${{ inputs.id || vars.APP_ID }}
+      HOPERNOVA_SERVER: ${{ inputs.server || vars.HOPERNOVA_SERVER }}
+      HOPERNOVA_PLAY_URL: ${{ inputs.play_url || vars.HOPERNOVA_PLAY_URL }}
+      APP_VERSION: ${{ inputs.version || vars.APP_VERSION }}
+      APP_VERSION_CODE: ${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Check the settings
+        run: REPO_DIR="$PWD" bash -c 'set -euo pipefail; source tools/app-config.sh'
+      - name: Get Godot and its Android template
+        run: |
+          repo="$PWD"
+          cd "$RUNNER_TEMP"
+          for f in Godot_v4.8-stable_linux.x86_64.zip Godot_v4.8-stable_export_templates.tpz; do
+            curl -fsSL --retry 3 -O "$GODOT_BASE/$f"
+            grep " $f\$" "$repo/server/godot.sha512" | sha512sum -c -
+          done
+          unzip -q Godot_v4.8-stable_linux.x86_64.zip -d godot
+          dir="$HOME/.local/share/godot/export_templates/4.8.stable"
+          mkdir -p "$dir"
+          unzip -qj Godot_v4.8-stable_export_templates.tpz templates/android_release.apk templates/android_debug.apk templates/version.txt -d "$dir"
+          rm ./*.tpz
+          echo "GODOT_BIN=$RUNNER_TEMP/godot/Godot_v4.8-stable_linux.x86_64" >> "$GITHUB_ENV"
+      - name: Tell Godot where the Android SDK is
+        run: |
+          mkdir -p "$HOME/.config/godot"
+          printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/android_sdk_path = "%s"\nexport/android/java_sdk_path = "%s"\n' \
+            "$ANDROID_HOME" "$JAVA_HOME_17_X64" > "$HOME/.config/godot/editor_settings-4.8.tres"
+      - name: Get the signing key
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          umask 077
+          if [[ -n "$KEYSTORE" ]]; then
+            printf %s "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/app.keystore"
+            printf %s "$PASSWORD" > "$RUNNER_TEMP/app.pass"
+          else
+            echo "::warning::No ANDROID_KEYSTORE secret: signing with a key made for this one build. Phones will not accept a later build as an update. tools/make-android-key.sh makes a lasting one."
+            openssl rand -hex 24 | tr -d '\n' > "$RUNNER_TEMP/app.pass"
+            "$JAVA_HOME_17_X64/bin/keytool" -genkeypair -keystore "$RUNNER_TEMP/app.keystore" -alias app -keyalg RSA -keysize 3072 \
+              -validity 10000 -dname "CN=Test build" -storepass:file "$RUNNER_TEMP/app.pass" 2>/dev/null
+          fi
+      - name: Build
+        env:
+          KEYSTORE_ALIAS: app
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64" KEYSTORE_PATH="$RUNNER_TEMP/app.keystore" KEYSTORE_PASS_FILE="$RUNNER_TEMP/app.pass"
+          tools/build-android.sh
+      - if: always()
+        run: rm -f "$RUNNER_TEMP/app.keystore" "$RUNNER_TEMP/app.pass"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-app
+          path: build/outputs/apk/release/hopernova-release.apk
+          if-no-files-found: error
+          retention-days: 14
