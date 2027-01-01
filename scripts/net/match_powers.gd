@@ -6,6 +6,7 @@ extends RefCounted
 ## they pay for with banked relics. Here a relic is shared: the first ship to touch it has it,
 ## and two minutes after it is banked it grows back somewhere else in the same cluster.
 ## Phones show what the server says; LIST is also what their power buttons are made of.
+## Prices, sizes and times are in MatchTuning, so the server can change them.
 
 const WAVE := 0
 const GUARD := 1
@@ -14,27 +15,13 @@ const NOVA := 3
 const CLEAR := 4
 const CONQUEST := 5
 const LIST: Array[Dictionary] = [
-	{"title": "COLOUR WAVE", "desc": "The 4 nearest free planets become yours", "cost": 1}, # i18n
-	{"title": "WIDE GUARD", "desc": "For 45 seconds you defend all your planets around you", "cost": 2}, # i18n
-	{"title": "MAP JUMP", "desc": "Tap any cluster on the map and land at its edge", "cost": 2}, # i18n
-	{"title": "NOVA", "desc": "After 3 seconds the 10 nearest planets become yours, even rivals'", "cost": 3}, # i18n
-	{"title": "CLEAR OUT", "desc": "Throws all rivals out of the cluster and keeps them out for 15 seconds", "cost": 5}, # i18n
-	{"title": "CONQUEST", "desc": "In 10 seconds the whole cluster is yours, unless a rival touches its beacon. Once a match", "cost": 10}, # i18n
+	{"title": "COLOUR WAVE", "desc": "The %d nearest free planets become yours", "with": ["wave_planets"], "cost": "wave_cost"}, # i18n
+	{"title": "WIDE GUARD", "desc": "For %d seconds you defend all your planets around you", "with": ["guard_s"], "cost": "guard_cost"}, # i18n
+	{"title": "MAP JUMP", "desc": "Tap any cluster on the map and land at its edge", "with": [], "cost": "jump_cost"}, # i18n
+	{"title": "NOVA", "desc": "After %d seconds the %d nearest planets become yours, even rivals'", "with": ["nova_s", "nova_planets"], "cost": "nova_cost"}, # i18n
+	{"title": "CLEAR OUT", "desc": "Throws all rivals out of the cluster and keeps them out for %d seconds", "with": ["clear_s"], "cost": "clear_cost"}, # i18n
+	{"title": "CONQUEST", "desc": "In %d seconds the whole cluster is yours, unless a rival touches its beacon. Once a match", "with": ["conquest_s"], "cost": "conquest_cost"}, # i18n
 ]
-const WAVE_PLANETS := 4
-const WAVE_REACH := 45.0
-const NOVA_PLANETS := 10
-const NOVA_REACH := 32.0
-const NOVA_MS := 3000
-const GUARD_REACH := 25.0
-const GUARD_MS := 45000
-const CLOSED_MS := 15000
-const CONQUEST_MS := 10000
-const CONQUEST_BACK := 5     # relics returned when it is stopped
-const TOUCH_REACH := 7.0     # of a beacon, to stop a conquest: positions come a few times a second
-const REST_MS := 8000       # between two powers of one pilot
-const REGROW_MS := 120000   # from banking a relic to its return
-const PER_PILOT := 1.5      # a crowded universe gets extra relics, up to this many a pilot
 const GRAB_REACH := 26.0    # a magnet planet pulls a relic in from 12 m; the rest is lag
 const BANK_REACH := 40.0
 ## Why a power did not fire.
@@ -62,19 +49,33 @@ var closed: Dictionary = {} # cluster -> {slot: who may stay, until}
 var conquests: Array[Dictionary] = [] # {slot, cid, at_ms}
 var _sv: MatchServer
 var _room: MatchServer.Room
+var _rules: MatchTuning
 var _rng := RandomNumberGenerator.new()
 
 
 func _init(sv: MatchServer, room: MatchServer.Room) -> void:
 	_sv = sv
 	_room = room
+	_rules = room.tuning
 	_rng.seed = room.seed_val
 	for r in room.gen.relics:
 		relics.append({"cid": int(r["cluster_id"]), "pos": r["pos"], "state": FREE, "back_ms": 0})
-	var want := ceili(PER_PILOT * room.players.size())
+	var want := ceili(_rules.num("relics_per_pilot") * room.players.size())
 	while relics.size() < want:
 		var cid := relics.size() % room.gen.clusters.size()
 		relics.append({"cid": cid, "pos": _free_spot(cid), "state": FREE, "back_ms": 0})
+
+
+static func cost_of(kind: int, rules: MatchTuning) -> int:
+	return rules.count(LIST[kind]["cost"])
+
+
+## What it does, in the player's language and with this match's numbers.
+static func text_of(kind: int, rules: MatchTuning) -> String:
+	if kind == CONQUEST and not rules.yes("conquest_once"):
+		return I18n.t("In %d seconds the whole cluster is yours, unless a rival touches its beacon") % rules.count("conquest_s")
+	var with: Array = (LIST[kind]["with"] as Array).map(func(key: String) -> int: return rules.count(key))
+	return I18n.t(LIST[kind]["desc"]) % with if not with.is_empty() else I18n.t(LIST[kind]["desc"])
 
 
 func purse(slot: int) -> Dictionary:
@@ -171,7 +172,7 @@ func bank(slot: int) -> void:
 		p["banked"] += carried.size()
 		for id in carried:
 			relics[id]["state"] = GONE
-			relics[id]["back_ms"] = GameClock.msec() + REGROW_MS
+			relics[id]["back_ms"] = GameClock.msec() + _rules.ms("relic_back_s")
 		carried.clear()
 
 
@@ -248,32 +249,32 @@ func use(slot: int, kind: int, at: int = -1) -> String:
 	var here := _here(slot)
 	var picked := targets(slot, kind) if kind == WAVE or kind == NOVA else PackedInt32Array()
 	var p := purse(slot)
-	p["banked"] -= int(LIST[kind]["cost"])
-	p["ready_ms"] = GameClock.msec() + REST_MS
+	p["banked"] -= cost_of(kind, _rules)
+	p["ready_ms"] = GameClock.msec() + _rules.ms("power_rest_s")
 	_tell_purse(slot)
 	_sv.log_line("room %s: slot %d used power %d on %d planets" % [_room.code, slot, kind, picked.size()])
 	var show := {"kind": kind, "slot": slot, "x": here.x, "y": here.y, "planets": picked}
 	if kind == NOVA:
-		show["ms"] = NOVA_MS
-		novas.append({"slot": slot, "planets": picked, "at_ms": GameClock.msec() + NOVA_MS, "x": here.x, "y": here.y})
+		show["ms"] = _rules.ms("nova_s")
+		novas.append({"slot": slot, "planets": picked, "at_ms": GameClock.msec() + _rules.ms("nova_s"), "x": here.x, "y": here.y})
 		_tell_all("_ye_power", [show])
 	elif kind == GUARD:
-		show["ms"] = GUARD_MS
-		guards[slot] = GameClock.msec() + GUARD_MS
+		show["ms"] = _rules.ms("guard_s")
+		guards[slot] = GameClock.msec() + _rules.ms("guard_s")
 		_tell_all("_ye_power", [show])
 	elif kind == CLEAR:
 		var cid := cluster_at(here)
-		closed[cid] = {"slot": slot, "until": GameClock.msec() + CLOSED_MS}
+		closed[cid] = {"slot": slot, "until": GameClock.msec() + _rules.ms("clear_s")}
 		show["cid"] = cid
-		show["ms"] = CLOSED_MS
+		show["ms"] = _rules.ms("clear_s")
 		_tell_all("_ye_power", [show])
 		_keep_out()
 	elif kind == CONQUEST:
-		p["used"] = true
+		p["used"] = _rules.yes("conquest_once")
 		_tell_purse(slot)
 		show["cid"] = cluster_at(here)
-		show["ms"] = CONQUEST_MS
-		conquests.append({"slot": slot, "cid": show["cid"], "at_ms": GameClock.msec() + CONQUEST_MS})
+		show["ms"] = _rules.ms("conquest_s")
+		conquests.append({"slot": slot, "cid": show["cid"], "at_ms": GameClock.msec() + _rules.ms("conquest_s")})
 		_tell_all("_ye_power", [show])
 	elif kind == JUMP:
 		var there := landing(at, here)
@@ -290,7 +291,7 @@ func use(slot: int, kind: int, at: int = -1) -> String:
 
 
 func _why_not(slot: int, kind: int, at: int) -> String:
-	if kind < 0 or kind >= LIST.size() or int(purse(slot)["banked"]) < int(LIST[kind]["cost"]):
+	if kind < 0 or kind >= LIST.size() or int(purse(slot)["banked"]) < cost_of(kind, _rules):
 		return NO_RELICS
 	if GameClock.msec() < int(purse(slot)["ready_ms"]):
 		return NO_REST
@@ -308,6 +309,8 @@ func _why_not(slot: int, kind: int, at: int) -> String:
 			return NO_CLUSTER
 		if kind == CONQUEST and purse(slot)["used"]:
 			return NO_MORE
+		if kind == CONQUEST and conquests.any(func(q: Dictionary) -> bool: return int(q["slot"]) == slot):
+			return NO_REST # one at a time
 		if kind == CONQUEST and _room.beacon_owner[cid] == slot and _left_to_take(slot, cid).is_empty():
 			return NO_PLANETS
 		return ""
@@ -340,7 +343,8 @@ func _keep_out() -> void:
 		var cid := cluster_at((b as MatchBot).pos)
 		if cid >= 0 and shut_for((b as MatchBot).slot, cid):
 			var c: Dictionary = _room.gen.clusters[cid]
-			(b as MatchBot).throw_out(cid, c["center"], UniverseManager.cluster_reach(c, _room.gen.planets) + 4.0)
+			(b as MatchBot).throw_out(cid, c["center"], UniverseManager.cluster_reach(c, _room.gen.planets) + 4.0,
+				(int(closed[cid]["until"]) - GameClock.msec()) / 1000.0)
 			_sv._sync_bot(_room, b)
 
 
@@ -361,12 +365,12 @@ func _step_conquests(now: int) -> void:
 		var cid := int(q["cid"])
 		var by := -1
 		for s in _room.players:
-			if int(s) != slot and _is_fresh(s) and _sv._near(_room, int(s), _room.gen.clusters[cid]["beacon_pos"], TOUCH_REACH):
+			if int(s) != slot and _is_fresh(s) and _sv._near(_room, int(s), _room.gen.clusters[cid]["beacon_pos"], _rules.num("conquest_touch_m")):
 				by = int(s)
 		var there := _room.players.has(slot) and _is_fresh(slot) and cluster_at(_here(slot)) == cid
 		if by >= 0 or not there:
 			conquests.erase(q)
-			purse(slot)["banked"] += CONQUEST_BACK
+			purse(slot)["banked"] += mini(_rules.count("conquest_back"), cost_of(CONQUEST, _rules))
 			_tell_purse(slot)
 			_tell_all("_ye_power", [{"kind": CONQUEST, "slot": slot, "cid": cid, "stopped": by}])
 		elif now >= int(q["at_ms"]):
@@ -413,7 +417,7 @@ func landing(cid: int, from: Vector3) -> Vector3:
 
 ## A wide guard: its pilot defends every planet of its own this close to its ship.
 func guards_planet(slot: int, planet_id: int) -> bool:
-	return GameClock.msec() < int(guards.get(slot, 0)) and _sv._near(_room, slot, _room.gen.planets[planet_id]["pos"], GUARD_REACH)
+	return GameClock.msec() < int(guards.get(slot, 0)) and _sv._near(_room, slot, _room.gen.planets[planet_id]["pos"], _rules.num("guard_reach_m"))
 
 
 func _here(slot: int) -> Vector3:
@@ -429,7 +433,7 @@ func targets(slot: int, kind: int) -> PackedInt32Array:
 		return out
 	_sv._use_room(_room)
 	var here := _here(slot)
-	var reach := WAVE_REACH if kind == WAVE else NOVA_REACH
+	var reach := _rules.num("wave_reach_m" if kind == WAVE else "nova_reach_m")
 	var near: Array = []
 	for i in _room.gen.planets.size():
 		var owner := _room.planet_owner[i]
@@ -439,7 +443,7 @@ func targets(slot: int, kind: int) -> PackedInt32Array:
 		if d <= reach and _sv.defender_of(_room, i, slot) == Factions.NONE:
 			near.append([d, i])
 	near.sort()
-	for n in near.slice(0, WAVE_PLANETS if kind == WAVE else NOVA_PLANETS):
+	for n in near.slice(0, _rules.count("wave_planets" if kind == WAVE else "nova_planets")):
 		out.append(int(n[1]))
 	return out
 

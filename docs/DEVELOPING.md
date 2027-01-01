@@ -133,6 +133,9 @@ godot --headless --path . res://scenes/server.tscn -- --port=8130
 Put it behind anything that terminates TLS and passes WebSockets through (a reverse proxy or
 a tunnel). `--test-duration=N` makes every match last N seconds, for testing.
 
+`--tuning=<file.json>` has the numbers of matches that differ from the usual:
+[MATCH_TUNING.md](MATCH_TUNING.md).
+
 `--stats=<dir>` makes the server write counts for the games page
 (hopernova.space/stats.html) into that folder: `live.json` every 10 seconds (matches in play,
 with their goal, size, people, AI pilots and time left; lobbies; people online) and

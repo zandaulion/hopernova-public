@@ -36,7 +36,7 @@ func _initialize() -> void:
 	var b := 1
 	var cid := 0
 	var ids: Array = room.gen.clusters[cid]["planet_ids"]
-	var needed := UniverseManager.needed_for(ids.size(), MatchServer.MATCH_CAPTURE_SHARE)
+	var needed := UniverseManager.needed_for(ids.size(), room.tuning.num("capture_share"))
 	var bpos: Vector3 = room.gen.clusters[cid]["beacon_pos"]
 	for i in needed:
 		_claim_at(sv, room, 1001, int(ids[i]))

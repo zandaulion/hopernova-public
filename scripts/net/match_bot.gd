@@ -16,19 +16,15 @@ const SKILL_NAMES: Array[String] = ["EASY", "NORMAL", "HARD"]  # i18n
 ## land: seconds sitting on a planet before it counts; loops: seconds circling a beacon;
 ## think: pause between moves; steal: how happily it takes a rival's planets (0..1);
 ## power: how often it goes for a relic, and uses a power it can pay for (0..1).
+## The values are MatchTuning's (ai_easy_hop and so on), so the server can change them.
 ## Tuned by play (2026-12-24): the first EASY was "a bit too hard", so it became NORMAL,
 ## the first NORMAL became HARD, and EASY is new and gentler (and rarely takes your planets).
-const SKILLS: Array[Dictionary] = [
-	{"hop": 4.5, "cruise": 6.5, "land": 3.6, "loops": 10.0, "think": 1.8, "steal": 0.05, "power": 0.15},
-	{"hop": 5.5, "cruise": 8.0, "land": 2.6, "loops": 7.5, "think": 1.1, "steal": 0.2, "power": 0.3},
-	{"hop": 7.5, "cruise": 11.0, "land": 1.7, "loops": 5.5, "think": 0.6, "steal": 0.5, "power": 0.6},
-]
 const ACCEL := 14.0
 const AVOID_S := 60.0
 const BEACON_LOOP_R := 6.0
 
 var slot: int = 0
-var skill: Dictionary = SKILLS[1]
+var skill: Dictionary
 var pos := Vector3.ZERO
 var vel := Vector3.ZERO
 ## think | fly | land | loop
@@ -55,9 +51,9 @@ var _rng := RandomNumberGenerator.new()
 var _server: MatchServer
 
 
-func _init(p_slot: int, skill_level: int, start: Vector3) -> void:
+func _init(p_slot: int, p_skill: Dictionary, start: Vector3) -> void:
 	slot = p_slot
-	skill = SKILLS[clampi(skill_level, 0, SKILLS.size() - 1)]
+	skill = p_skill
 	_rng.seed = (randi() << 32) | randi()
 	pos = UniverseManager.wrap_pos(start + Vector3(_rng.randf_range(-6, 6), _rng.randf_range(-6, 6), 0))
 	_plan_savings()
@@ -204,14 +200,14 @@ func _mind_relics(room: MatchServer.Room) -> bool:
 		return false
 	if _spend_savings(room):
 		return false
-	if saving < 0 and int(mp.purse(slot)["banked"]) >= int(MatchPowers.LIST[MatchPowers.NOVA]["cost"]) and mp.targets(slot, MatchPowers.NOVA).size() >= 7:
+	if saving < 0 and int(mp.purse(slot)["banked"]) >= MatchPowers.cost_of(MatchPowers.NOVA, room.tuning) and mp.targets(slot, MatchPowers.NOVA).size() >= ceili(room.tuning.count("nova_planets") * 0.7):
 		mp.use(slot, MatchPowers.NOVA)
 		return false
-	if saving < 0 and int(mp.purse(slot)["banked"]) >= 2 and GameClock.msec() > int(mp.guards.get(slot, 0)) and _worth_guarding(room):
+	if saving < 0 and int(mp.purse(slot)["banked"]) >= MatchPowers.cost_of(MatchPowers.GUARD, room.tuning) and GameClock.msec() > int(mp.guards.get(slot, 0)) and _worth_guarding(room):
 		mp.use(slot, MatchPowers.GUARD)
 		return false
 	# Every other time it saves the relic up for a nova.
-	if saving < 0 and _rng.randf() < 0.5 and mp.targets(slot, MatchPowers.WAVE).size() == MatchPowers.WAVE_PLANETS:
+	if saving < 0 and _rng.randf() < 0.5 and mp.targets(slot, MatchPowers.WAVE).size() == room.tuning.count("wave_planets"):
 		mp.use(slot, MatchPowers.WAVE)
 		if room.state != "playing":
 			return true
@@ -250,7 +246,7 @@ func _spend_savings(room: MatchServer.Room) -> bool:
 		saving = -1 # not worth waiting for any more
 		return false
 	var here := mp.cluster_at(pos)
-	if here < 0 or int(mp.purse(slot)["banked"]) < int(MatchPowers.LIST[saving]["cost"]):
+	if here < 0 or int(mp.purse(slot)["banked"]) < MatchPowers.cost_of(saving, room.tuning):
 		return false
 	var rivals := room.players.keys().filter(func(s: int) -> bool:
 		return s != slot and mp._is_fresh(s) and mp.cluster_at(mp._here(s)) == here).size()
@@ -263,7 +259,7 @@ func _spend_savings(room: MatchServer.Room) -> bool:
 
 
 ## Somebody cleared the cluster: it is outside, and keeps away until it opens.
-func throw_out(cid: int, centre: Vector3, reach: float) -> void:
+func throw_out(cid: int, centre: Vector3, reach: float, seconds: float) -> void:
 	var out := UniverseManager.shortest_delta(centre, pos)
 	out.z = 0.0
 	out = out.normalized() if out.length() > 0.5 else Vector3.UP
@@ -271,7 +267,7 @@ func throw_out(cid: int, centre: Vector3, reach: float) -> void:
 	vel = out * 8.0
 	cluster = -1
 	_run_planet = -1
-	_avoid[cid] = clock + MatchPowers.CLOSED_MS / 1000.0
+	_avoid[cid] = clock + seconds
 	_rest()
 
 
@@ -279,7 +275,7 @@ func throw_out(cid: int, centre: Vector3, reach: float) -> void:
 func _worth_guarding(room: MatchServer.Room) -> bool:
 	var mine := 0
 	for i in room.gen.planets.size():
-		if room.planet_owner[i] == slot and UniverseManager.wrapped_dist(pos, room.gen.planets[i]["pos"]) < MatchPowers.GUARD_REACH:
+		if room.planet_owner[i] == slot and UniverseManager.wrapped_dist(pos, room.gen.planets[i]["pos"]) < room.tuning.num("guard_reach_m"):
 			mine += 1
 	return mine >= 6 and room.players.keys().any(func(s: int) -> bool:
 		var pl: Dictionary = room.players[s]
@@ -312,7 +308,7 @@ func _decide(room: MatchServer.Room) -> void:
 		_maybe_jump(room)
 		_cluster_deadline = clock + _estimate(room, cluster) * 2.2 + 40.0
 	var ids: Array = room.gen.clusters[cluster]["planet_ids"]
-	var needed := UniverseManager.needed_for(ids.size(), MatchServer.MATCH_CAPTURE_SHARE)
+	var needed := UniverseManager.needed_for(ids.size(), room.tuning.num("capture_share"))
 	var mine := 0
 	for pid in ids:
 		if room.planet_owner[int(pid)] == slot:
@@ -365,7 +361,7 @@ func _go(kind: String, id: int, where: Vector3) -> void:
 func _estimate(room: MatchServer.Room, cid: int) -> float:
 	var c: Dictionary = room.gen.clusters[cid]
 	var ids: Array = c["planet_ids"]
-	var needed := UniverseManager.needed_for(ids.size(), MatchServer.MATCH_CAPTURE_SHARE)
+	var needed := UniverseManager.needed_for(ids.size(), room.tuning.num("capture_share"))
 	var mine := 0
 	var rivals := 0
 	for pid in ids:

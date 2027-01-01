@@ -75,7 +75,7 @@ func _initialize() -> void:
 	sv.on_beacon(1002, cid)
 	sv.on_relic(1002, MatchPowers.BANK, 0)
 	check(mp.purse(1)["banked"] == 1 and mp.relics[id]["state"] == MatchPowers.GONE, "banked at its own beacon")
-	GameClock.skip(MatchPowers.REGROW_MS - 1000)
+	GameClock.skip(room.tuning.ms("relic_back_s") - 1000)
 	sv.tick(0.01)
 	check(mp.relics[id]["state"] == MatchPowers.GONE, "not back yet")
 	GameClock.skip(1500)
@@ -110,14 +110,14 @@ func _initialize() -> void:
 	check(mine >= 0, "some of them a rival's")
 	stand(1002, room.gen.planets[mine]["pos"])
 	var guarded := Array(picked).filter(func(p: int) -> bool: return sv.defender_of(room, p, 0) == 1).size()
-	GameClock.skip(MatchPowers.NOVA_MS + 100)
+	GameClock.skip(room.tuning.ms("nova_s") + 100)
 	stand(1001, mid)
 	stand(1002, room.gen.planets[mine]["pos"])
 	sv.tick(0.01)
 	check(room.planet_owner[mine] == 1 and owned(0) == 10 - guarded and guarded >= 1, "then it takes them, except what the rival defends (%d)" % owned(0))
 
 	# Wide guard: planets near the ship are defended, not just the one it is on.
-	GameClock.skip(MatchPowers.REST_MS)
+	GameClock.skip(room.tuning.ms("power_rest_s"))
 	stand(1001, mid)
 	stand(1002, mid)
 	var far_one := -1
@@ -134,7 +134,7 @@ func _initialize() -> void:
 	check(int(sv._start_info(room, 1)["powers"]["guards"][0]) > 40000, "a phone that comes back knows of the guard")
 	stand(1001, mid + Vector3(200, 0, 0))
 	check(sv.defender_of(room, far_one, 1) == Factions.NONE, "it goes with the ship")
-	GameClock.skip(MatchPowers.GUARD_MS)
+	GameClock.skip(room.tuning.ms("guard_s"))
 	stand(1001, mid)
 	stand(1002, mid)
 	check(sv.defender_of(room, far_one, 1) == Factions.NONE, "and ends after 45 seconds")
@@ -162,7 +162,7 @@ func _initialize() -> void:
 	check(UniverseManager.wrapped_dist(mp._here(0), room.gen.clusters[to]["center"]) < float(room.gen.clusters[to]["radius"]) + 12.0, "and the server has the ship there")
 
 	# Clear out: rivals can take nothing in the cluster for 15 seconds, its pilot can.
-	GameClock.skip(MatchPowers.REST_MS)
+	GameClock.skip(room.tuning.ms("power_rest_s"))
 	var c0: Dictionary = room.gen.clusters[home]
 	var centre: Vector3 = c0["center"]
 	var b0: Vector3 = c0["beacon_pos"]
@@ -185,7 +185,7 @@ func _initialize() -> void:
 	stand(1002, room.gen.planets[free]["pos"])
 	sv.on_claim(1002, free)
 	check(room.planet_owner[free] == Factions.NONE, "nor take a planet")
-	GameClock.skip(MatchPowers.CLOSED_MS + 100)
+	GameClock.skip(room.tuning.ms("clear_s") + 100)
 	sv.tick(0.01)
 	stand(1002, room.gen.planets[free]["pos"])
 	sv.on_claim(1002, free)
@@ -203,7 +203,7 @@ func _initialize() -> void:
 	sv.tick(0.01)
 	var stop: Dictionary = net.all(1001, "_ye_power").back()[0]
 	check(mp.conquests.is_empty() and mp.purse(0)["banked"] == 10 and int(stop["stopped"]) == 1, "a rival at the beacon stops it; 5 come back")
-	GameClock.skip(MatchPowers.REST_MS + 100)
+	GameClock.skip(room.tuning.ms("power_rest_s") + 100)
 	stand(1001, b0)
 	sv.on_power(1001, MatchPowers.CONQUEST)
 	check(mp.purse(0)["banked"] == 10 and net.all(1001, "_ye_power").back()[0]["no"] == MatchPowers.NO_MORE, "only one a match")
@@ -212,7 +212,7 @@ func _initialize() -> void:
 	stand(1001, b0 + Vector3(40, 0, 0))
 	stand(1002, b0)
 	sv.on_power(1002, MatchPowers.CONQUEST)
-	GameClock.skip(MatchPowers.CONQUEST_MS + 100)
+	GameClock.skip(room.tuning.ms("conquest_s") + 100)
 	stand(1001, b0 + Vector3(40, 0, 0))
 	stand(1002, b0)
 	sv.tick(0.01)
@@ -226,7 +226,7 @@ func _initialize() -> void:
 	sv.tick(0.01)
 	check(mp.conquests.is_empty() and int(net.all(1002, "_ye_power").back()[0]["stopped"]) == -1, "it ends when its pilot leaves the cluster")
 	stand(1001, mid)
-	GameClock.skip(MatchPowers.REST_MS)
+	GameClock.skip(room.tuning.ms("power_rest_s"))
 
 	# Upgrades are paid from the same purse.
 	mp.purse(0)["banked"] = 2

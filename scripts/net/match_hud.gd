@@ -825,14 +825,15 @@ func settings() -> Dictionary:
 		"race_target": _race_target, "size": _size, "late_join": _late_join, "powers": _powers}
 
 
-## The settings a new game starts with: the last ones this player chose, over the usual ones.
-## Whatever is not in `saved`, or is of the wrong kind, is as usual.
-static func starting_settings(saved: Dictionary) -> Dictionary:
+## The settings a new game starts with: the last ones this player chose, over the server's usual
+## ones (`usual`, none from an older server), over these. What is of the wrong kind is skipped.
+static func starting_settings(saved: Dictionary, usual: Variant = null) -> Dictionary:
 	var out := {"duration_s": 600, "pilots": Factions.MAX, "ai_skill": 1, "goal": "planets",
 		"race_target": 5, "size": UniverseManager.SIZE_SMALL, "late_join": true, "powers": true}
-	for key in out:
-		if saved.has(key) and typeof(saved[key]) == typeof(out[key]):
-			out[key] = saved[key]
+	for from: Dictionary in [usual if usual is Dictionary else {}, saved]:
+		for key in out:
+			if from.has(key) and typeof(from[key]) == typeof(out[key]):
+				out[key] = from[key]
 	return out
 
 

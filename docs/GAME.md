@@ -211,6 +211,8 @@ ship does not have to land on the line:
   - Phones send the settings as a dictionary (`_xs_settings`, `_xs_start`). Phones from
     before these settings still send an AI count (`_sv_settings`, `_sv_start`): their rooms
     get that many AI pilots, no cap on people, and the default goal and size.
+- **The numbers below** (prices, times, sizes, fuel, AI pilots, what a new game starts with) are
+  the usual ones. The server can have others: [MATCH_TUNING.md](MATCH_TUNING.md).
 - **Powers** (`scripts/net/match_powers.gd`; the server decides everything):
   - *Relics are shared:* the first ship to touch one has it. 2 minutes after it is banked it
     is back, at a new spot in the same cluster. If the ship that carries it breaks, it is
@@ -230,7 +232,7 @@ ship does not have to land on the line:
   - *Conquest* (10, once a match for each pilot): after 10 seconds every planet and the beacon
     of the cluster are yours, defended or not. Everyone is told, and the map shows where. It
     stops if you leave the cluster or a rival touches the beacon (comes within 7 m); then 5
-    relics come back, but the one conquest is used.
+    relics come back, but the one conquest is used. (A server can allow more: `conquest_once`.)
   - A power that can't be used is dim: its price shows what you have of it ("✦ 1/3") or the
     seconds left, and a tap on it says what to do.
   - 8 seconds between two powers of one pilot. AI pilots use them too, EASY ones rarely.

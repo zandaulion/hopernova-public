@@ -56,7 +56,7 @@ EXPOSE 8130
 HEALTHCHECK --interval=20s --timeout=5s --start-period=30s \
 	CMD test -n "$(find /stats/live.json -mmin -1 2>/dev/null)"
 ENTRYPOINT ["godot", "--headless", "--path", "/app", "res://scenes/server.tscn", "--"]
-CMD ["--port=8130", "--bind=0.0.0.0", "--data=/data/leaderboard.json", "--stats=/stats"]
+CMD ["--port=8130", "--bind=0.0.0.0", "--data=/data/leaderboard.json", "--stats=/stats", "--tuning=/data/tuning.json"]
 
 FROM --platform=$BUILDPLATFORM docker.io/library/debian:trixie-slim AS web-build
 ARG BUILDARCH

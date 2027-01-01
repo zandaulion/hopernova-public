@@ -143,6 +143,10 @@ python3 tools/i18n.py check                              # translations
   any other. Add words, never remove one. Never let free text reach other players.
 - **The server decides.** A phone only says what it did; `match_server.gd` checks it. Every new
   message needs its limits (`server_guard.gd`).
+- **Matches are tuned from the server.** Whatever the server can decide about a match (a price, a
+  time, a size, a switch) comes from it and is never a constant of the app, so it can change
+  without a new build: `scripts/net/match_tuning.gd`, [docs/MATCH_TUNING.md](docs/MATCH_TUNING.md).
+  Design every new multiplayer feature that way.
 - **Time** in the rules is `GameClock`, never the system's, so tests can skip ahead.
 - **After running Godot**, `git status` may show rewritten `*.import` files:
   `git checkout -- '*.import'` unless you changed the asset.

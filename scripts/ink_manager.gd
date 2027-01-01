@@ -23,6 +23,8 @@ signal out_of_fuel(world_pos: Vector3)
 @export var start_fuel: float = 0.0
 ## What one jet costs, however long the swipe: a jump to the next cluster.
 @export var jet_cost: float = 50.0
+## A match can make the jet cheaper or dearer (MatchTuning).
+var jet_cost_share := 1.0
 @export var max_stroke_points: int = 48
 @export var max_jet_length: float = 12.0
 
@@ -84,7 +86,7 @@ func sync_upgrade_stats() -> void:
 	if _progression == null:
 		return
 	max_fuel = _progression.get_max_fuel()
-	jet_cost = _progression.get_jet_cost()
+	jet_cost = _progression.get_jet_cost() * jet_cost_share
 	current_fuel = minf(current_fuel, max_fuel)
 	fuel_changed.emit(current_fuel, max_fuel, _is_jet_active())
 

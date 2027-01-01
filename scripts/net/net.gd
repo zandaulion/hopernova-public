@@ -185,9 +185,10 @@ func request_board(device_id: String) -> void:
 
 
 ## What this phone understands beyond the oldest protocol (MatchServer._caps):
-## 1 ship-to-ship messages, 2 the MICRO universe, 3 planet_guarded, 4 powers. Sent before the hello too, so the server
+## 1 ship-to-ship messages, 2 the MICRO universe, 3 planet_guarded, 4 powers, 5 the match's numbers
+## (MatchTuning). Sent before the hello too, so the server
 ## knows it when deciding whether this phone may join a MICRO game.
-const CAPS := 4
+const CAPS := 5
 ## Opening the link takes longer while a slow phone is still drawing its first frames.
 const FIRST_HANDSHAKE_S := 10.0
 

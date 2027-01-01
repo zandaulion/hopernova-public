@@ -16,6 +16,8 @@ var _carried := 0
 var _rest_until := 0
 var _used := false # the one conquest of this match
 var _costs: Array[Label] = []
+var _descs: Array[Label] = []
+var _rules := MatchTuning.new()
 var _faded: Array = [] # per card: what goes dim when it can't be used
 var _say_until := 0
 
@@ -83,10 +85,12 @@ func _power_card(kind: int) -> Button:
 	text.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(text)
 	text.add_child(MenuKit.label(I18n.k(what["title"]), 21, Color.WHITE))
-	var desc := MenuKit.label(I18n.k(what["desc"]), 16, Color(0.78, 0.9, 0.96), HORIZONTAL_ALIGNMENT_LEFT, true)
+	var desc := MenuKit.label(MatchPowers.text_of(kind, _rules), 16, Color(0.78, 0.9, 0.96), HORIZONTAL_ALIGNMENT_LEFT, true)
 	desc.add_theme_constant_override("line_spacing", -4)
+	desc.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 	text.add_child(desc)
-	var cost := MenuKit.label("✦ %d" % int(what["cost"]), 24, PINK)
+	_descs.append(desc)
+	var cost := MenuKit.label("✦ %d" % MatchPowers.cost_of(kind, _rules), 24, PINK)
 	cost.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	row.add_child(cost)
 	_costs.append(cost)
@@ -131,8 +135,15 @@ func _draw_icon(c: Control, kind: int) -> void:
 		c.draw_circle(mid, 10.0, Color.WHITE)
 
 
+## This match's prices and times (MatchTuning).
+func set_rules(rules: MatchTuning) -> void:
+	_rules = rules
+
+
 func open() -> void:
 	visible = true
+	for kind in _descs.size(): # the language may have changed too
+		_descs[kind].text = MatchPowers.text_of(kind, _rules)
 	_say_until = 0
 	_refresh()
 	move_to_front()
@@ -155,7 +166,7 @@ func set_used(used: bool) -> void:
 func why_not(kind: int) -> String:
 	if kind == MatchPowers.CONQUEST and _used:
 		return MatchPowers.NO_MORE
-	if _banked < int(MatchPowers.LIST[kind]["cost"]):
+	if _banked < MatchPowers.cost_of(kind, _rules):
 		return MatchPowers.NO_RELICS
 	return MatchPowers.NO_REST if GameClock.msec() < _rest_until else ""
 
@@ -198,7 +209,7 @@ func _process(_delta: float) -> void:
 func _refresh() -> void:
 	for kind in _cards.size():
 		var why := why_not(kind)
-		var cost := int(MatchPowers.LIST[kind]["cost"])
+		var cost := MatchPowers.cost_of(kind, _rules)
 		_costs[kind].text = "✦ %d" % cost
 		if why == MatchPowers.NO_RELICS:
 			_costs[kind].text = "✦ %d/%d" % [_banked, cost]

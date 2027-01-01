@@ -116,6 +116,7 @@ const REQUEST_RETRY_MS := 1200
 var collected_orb_count: int = 0
 ## A collected orb grows back after this long, so a swept cluster is never out of fuel for good.
 const ORB_REGROW_MS := 300000
+var orb_regrow_ms := ORB_REGROW_MS # a match can have another (MatchTuning)
 var current_cluster_id: int = 0
 ## Bumped whenever something the star map shows changes (owners, beacons, discovery, relics),
 ## so the map redraws its clusters only then.
@@ -846,7 +847,7 @@ func _on_orb_collected_internal(world_pos: Vector3, orb_id: int) -> void:
 		if bool(orbs[orb_id]["collected"]):
 			return
 		orbs[orb_id]["collected"] = true
-		orbs[orb_id]["back_ms"] = GameClock.msec() + ORB_REGROW_MS
+		orbs[orb_id]["back_ms"] = GameClock.msec() + orb_regrow_ms
 	collected_orb_count += 1
 	_spawned_orbs.erase(orb_id)
 	orb_collected.emit(world_pos)

@@ -24,8 +24,6 @@ const CODE_BLOCKLIST: Array[String] = ["PULA", "PULE", "PULI", "FUTE", "FUTI", "
 	"TITE", "PUTA", "PUTO"]
 const DURATIONS: Array[int] = [300, 600, 900]
 const DEFAULT_DURATION := 600
-## Share of a cluster's planets that, with its beacon, captures it in a match.
-const MATCH_CAPTURE_SHARE := 0.6
 const CLAIM_SLACK := 10.0   # metres beyond a planet's gravity reach a claim may come from
 const BEACON_SLACK := 40.0  # loops drawn round a beacon count from further away
 const GHOST_INTERVAL := 0.15
@@ -72,6 +70,9 @@ const CAPS_GUARDED := 3
 ## From this level a phone knows shared relics and powers (MatchPowers). A room with an older
 ## phone in it plays without them.
 const CAPS_POWERS := 4
+## From this level a phone takes the match's numbers from the server (MatchTuning). With an older
+## one in the room, those that phones show stay as usual.
+const CAPS_TUNING := 5
 ## The oldest game this server still plays with. Below it a phone is told to update instead of
 ## failing in odd ways. Raise it only for a change older games cannot follow (0: all may play).
 const OLDEST_CAPS := 0
@@ -82,6 +83,11 @@ var _ghost_timer: float = 0.0
 var _tick_timer: float = 0.0
 var _bot_timer: float = 0.0
 var _rng := RandomNumberGenerator.new()
+## The file with the changed numbers of MatchTuning (server flag --tuning=), read again
+## whenever a game opens or starts.
+var tuning_path: String = ""
+var _tuning := MatchTuning.new()
+var _tuning_text: String = ""
 ## Testing only (server flag --test-duration=N): every match lasts N seconds.
 var duration_override: int = 0
 
@@ -125,6 +131,7 @@ class Room:
 	var late_join: bool = true
 	var want_powers: bool = true # the host's setting; see _powers_on
 	var powers: MatchPowers # during a match with powers, else null
+	var tuning := MatchTuning.new() # of the match in play; before one, as the file was when it opened
 	## Set by an old phone's host (it sends an AI count, not pilots): that many AI pilots,
 	## and people are not capped. -1 = the pilots rule.
 	var legacy_ai: int = -1
@@ -185,12 +192,19 @@ func on_hello(peer: int, action: String, player_name: String, device_id: String,
 			return
 		room = Room.new()
 		room.code = _new_code()
-		# Today's defaults: most planets, a small universe, a full sky of 10 pilots. An app
-		# from before micro (caps < CAPS_MICRO) keeps the old ones, which it can show.
+		# The usual settings. An app from before micro (caps < CAPS_MICRO) keeps the old ones,
+		# which it can show.
+		room.tuning = tuning()
 		if int(_caps.get(peer, 0)) >= CAPS_MICRO:
-			room.goal = GOAL_PLANETS
-			room.size_id = UniverseManager.SIZE_SMALL
-			room.pilots = Factions.MAX
+			var usual := room.tuning.usual_settings()
+			room.duration_s = usual["duration_s"]
+			room.pilots = usual["pilots"]
+			room.ai_skill = usual["ai_skill"]
+			room.goal = usual["goal"]
+			room.race_target = usual["race_target"]
+			room.size_id = usual["size"]
+			room.late_join = usual["late_join"]
+			room.want_powers = usual["powers"]
 		_rooms[room.code] = room
 		log_line("room %s opened" % room.code)
 	elif action == "join":
@@ -217,6 +231,9 @@ func on_hello(peer: int, action: String, player_name: String, device_id: String,
 			break
 	if slot == -1:
 		if room.size_id == UniverseManager.SIZE_MICRO and int(_caps.get(peer, 0)) < CAPS_MICRO:
+			_tell(peer, "UPDATE HOPERNOVA TO JOIN THIS GAME")  # i18n
+			return
+		if room.state == "playing" and room.tuning.needs_new_apps() and int(_caps.get(peer, 0)) < CAPS_TUNING:
 			_tell(peer, "UPDATE HOPERNOVA TO JOIN THIS GAME")  # i18n
 			return
 		if room.powers != null and int(_caps.get(peer, 0)) < CAPS_POWERS:
@@ -382,7 +399,7 @@ func _apply_settings(room: Room, duration_s: int, ai_count: int, ai_skill: int) 
 	room.duration_s = duration_s if DURATIONS.has(duration_s) else DEFAULT_DURATION
 	room.legacy_ai = clampi(ai_count, 0, Factions.MAX - 1)
 	room.pilots = clampi(_human_count(room) + room.legacy_ai, 1, Factions.MAX)
-	room.ai_skill = clampi(ai_skill, 0, MatchBot.SKILLS.size() - 1)
+	room.ai_skill = clampi(ai_skill, 0, MatchBot.SKILL_NAMES.size() - 1)
 
 
 func _apply_settings_v2(room: Room, s: Dictionary) -> void:
@@ -395,7 +412,7 @@ func _apply_settings_v2(room: Room, s: Dictionary) -> void:
 	if s.has("pilots") and (s["pilots"] is int or s["pilots"] is float):
 		room.pilots = clampi(int(s["pilots"]), maxi(PILOTS_MIN, _human_count(room)), Factions.MAX)
 	if s.has("ai_skill") and (s["ai_skill"] is int or s["ai_skill"] is float):
-		room.ai_skill = clampi(int(s["ai_skill"]), 0, MatchBot.SKILLS.size() - 1)
+		room.ai_skill = clampi(int(s["ai_skill"]), 0, MatchBot.SKILL_NAMES.size() - 1)
 	if s.has("goal") and s["goal"] is String and GOALS.has(s["goal"]):
 		room.goal = s["goal"]
 	if s.has("race_target") and (s["race_target"] is int or s["race_target"] is float) and RACE_TARGETS.has(int(s["race_target"])):
@@ -420,7 +437,28 @@ func _powers_on(room: Room) -> bool:
 
 
 func _all_know_powers(room: Room) -> bool:
-	return _human_slots(room).all(func(s: int) -> bool: return int(room.players[s].get("caps", 0)) >= CAPS_POWERS)
+	return _all_know(room, CAPS_POWERS)
+
+
+func _all_know(room: Room, level: int) -> bool:
+	return _human_slots(room).all(func(s: int) -> bool: return int(room.players[s].get("caps", 0)) >= level)
+
+
+## The numbers as they are in the file now. A file that cannot be read changes nothing.
+func tuning() -> MatchTuning:
+	var text := MatchTuning.read_text(tuning_path)
+	if text == _tuning_text:
+		return _tuning
+	_tuning_text = text
+	var values: Variant = MatchTuning.parse(text)
+	if values == null:
+		log_line("tuning: the file cannot be read (a comma, quote or bracket is wrong); the numbers stay as they were")
+		return _tuning
+	_tuning = MatchTuning.from_values(values)
+	for wrong in _tuning.problems:
+		log_line("tuning: left out, %s" % wrong)
+	log_line("tuning: new matches have %s" % (str(_tuning.changed()) if not _tuning.changed().is_empty() else "the usual numbers"))
+	return _tuning
 
 
 ## Whether every person in the room has a phone that knows the MICRO universe.
@@ -444,7 +482,8 @@ func _settings_of(room: Room) -> Dictionary:
 	return {"duration_s": room.duration_s, "ai_count": ai_wanted(room), "ai_skill": room.ai_skill,
 		"pilots": room.pilots, "goal": room.goal, "race_target": room.race_target,
 		"size": room.size_id, "late_join": room.late_join,
-		"powers": room.want_powers, "powers_ok": _all_know_powers(room)}
+		"powers": room.want_powers, "powers_ok": _all_know_powers(room),
+		"usual": room.tuning.usual_settings()}
 
 
 func on_start(peer: int, duration_s: int, ai_count: int, ai_skill: int) -> void:
@@ -477,6 +516,10 @@ func _start(room: Room, peer: int) -> void:
 		_tell(peer, "THE SERVER IS BUSY — TRY AGAIN IN A FEW MINUTES")  # i18n
 		return
 	_fill_bots(room)
+	room.tuning = tuning()
+	if room.tuning.needs_new_apps() and not _all_know(room, CAPS_TUNING):
+		room.tuning = room.tuning.for_old_apps()
+		log_line("room %s: an older game is in it, so what phones show stays as usual" % room.code)
 	room.seed_val = _rng.randi() & 0x7fffffff
 	room.gen = UniverseGenerator.new()
 	room.gen.generate_sized(room.seed_val, room.size_id)
@@ -501,7 +544,7 @@ func _start(room: Room, peer: int) -> void:
 	room.bots.clear()
 	for s in _ai_slots(room):
 		var centre := room.gen.clusters[int(room.spawn_cluster[s])]["center"] as Vector3
-		room.bots[s] = MatchBot.new(int(s), room.ai_skill, centre)
+		room.bots[s] = MatchBot.new(int(s), room.tuning.ai_skill(room.ai_skill), centre)
 		_sync_bot(room, room.bots[s])
 	room.powers = MatchPowers.new(self, room) if _powers_on(room) else null
 	room.state = "playing"
@@ -529,8 +572,9 @@ func _start_info(room: Room, slot: int) -> Dictionary:
 		"race_target": race_target_of(room),
 		"size": room.size_id,
 		"ai_skill": room.ai_skill,
-		"share": MATCH_CAPTURE_SHARE,
+		"share": room.tuning.num("capture_share"),
 		"beacon_needed": true,
+		"tuning": room.tuning.for_app(),
 		"spawn_cluster": int(room.spawn_cluster.get(slot, 0)),
 		"planet_count": room.gen.planets.size(),
 		"cluster_count": room.gen.clusters.size(),
@@ -743,7 +787,7 @@ func _trap_loop(room: Room, slot: int, planet_id: int) -> void:
 	room.beacon_owner[cid] = Factions.NONE
 	room.cluster_owner[cid] = Factions.NONE
 	room.trap_charge[planet_id] = PlanetEffects.TRAP_RESTING
-	room.trap_rest_until[planet_id] = now + int(PlanetEffects.TRAP_REST_S * 1000.0)
+	room.trap_rest_until[planet_id] = now + int(room.tuning.num("trap_rest_s") * 1000.0)
 	log_line("room %s: slot %d set off the supernova in cluster %d (was slot %d's)" % [room.code, slot, cid, prev])
 	_broadcast(room, func(p: int) -> void: _net.rpc_id(p, "_tr_state", planet_id, PlanetEffects.TRAP_LOOPS, slot))
 
@@ -756,7 +800,7 @@ func _cool_traps(room: Room, now: int) -> void:
 		if charge < 0:
 			if now >= int(room.trap_rest_until.get(pid, 0)):
 				next = 0
-		elif charge > 0 and now - int(room.trap_ms.get(pid, now)) >= int(PlanetEffects.TRAP_COOL_S * 1000.0):
+		elif charge > 0 and now - int(room.trap_ms.get(pid, now)) >= int(room.tuning.num("trap_cool_s") * 1000.0):
 			next = charge - 1
 			room.trap_ms[pid] = now
 		if next != charge:
@@ -800,7 +844,7 @@ func _refresh_cluster(room: Room, cid: int) -> void:
 	# UniverseManager._refresh_cluster_owner applies the same rule on every phone.
 	var ids: Array = room.gen.clusters[cid]["planet_ids"]
 	var owners := room.planet_owner
-	var holder := UniverseManager.majority_owner(ids, UniverseManager.needed_for(ids.size(), MATCH_CAPTURE_SHARE),
+	var holder := UniverseManager.majority_owner(ids, UniverseManager.needed_for(ids.size(), room.tuning.num("capture_share")),
 		func(pid: int) -> int: return owners[pid])
 	var prev := room.cluster_owner[cid]
 	if holder == Factions.NONE or holder != room.beacon_owner[cid] or holder == prev:

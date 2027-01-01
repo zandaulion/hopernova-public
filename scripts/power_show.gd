@@ -7,8 +7,11 @@ extends Node3D
 ## Only the picture: the server has the say, and planets change colour when it says so.
 
 const FLIGHT_S := 0.45
+## The widest flash; more would white out the screen.
+const WIDEST := 32.0
 
 var fx: FXManager
+var guard_reach := 25.0
 ## Where something is drawn now, given its place in the universe / a planet's id.
 var place_of: Callable
 var planet_at: Callable
@@ -57,7 +60,7 @@ func jump(pos: Vector3, color: Color) -> void:
 func guard(slot: int, color: Color, seconds: float) -> void:
 	_end_guard(slot)
 	_guards[slot] = {"left": seconds, "color": color, "halos": {}, "look": 0.0,
-		"ring": _thin_ring(MatchPowers.GUARD_REACH, color, 0.16)}
+		"ring": _thin_ring(guard_reach, color, 0.16)}
 
 
 func _end_guard(slot: int) -> void:
@@ -145,7 +148,7 @@ func _show_rim(key: Vector2i, delta: float) -> void:
 func clear_out(pos: Vector3, centre: Vector3, reach: float, color: Color) -> void:
 	var at: Vector3 = place_of.call(pos)
 	var wide := reach + at.distance_to(place_of.call(centre))
-	fx.spawn_shockwave(at, Color.WHITE, minf(wide, MatchPowers.NOVA_REACH) * 0.5, 0.5)
+	fx.spawn_shockwave(at, Color.WHITE, minf(wide, WIDEST) * 0.5, 0.5)
 	fx.spawn_shockwave(at, color.darkened(0.35), wide, 0.8)
 	fx.spawn_stardust_burst(at, color.lerp(Color.WHITE, 0.4), 60, 22.0)
 
@@ -170,7 +173,7 @@ func nova_blast(pos: Vector3, planets: PackedInt32Array, color: Color) -> void:
 	for pid in planets:
 		var p: Vector3 = planet_at.call(pid)
 		reach = maxf(reach, p.distance_to(at))
-	var wide := minf(reach, MatchPowers.NOVA_REACH) # a whole cluster's would white out the screen
+	var wide := minf(reach, WIDEST)
 	fx.spawn_shockwave(at, Color.WHITE, wide * 0.6, 0.45)
 	fx.spawn_shockwave(at, color, wide * 1.25, 0.9)
 	fx.spawn_shockwave(at, color.lerp(Color.WHITE, 0.4), wide, 1.1)

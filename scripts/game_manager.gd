@@ -38,7 +38,6 @@ const HULL_MINE_DAMAGE := 30.0
 const HULL_METEOR_DAMAGE := 20.0
 var _effects_seen: Dictionary = {} # PlanetEffects.Effect -> true, once its callout has shown
 const HULL_DEFENSE_DAMAGE := 10.0 # a comet from someone else's captured cluster
-const HULL_RESCUE_COST := 35.0
 const VOID_RADIATION_BASE := 0.8      # hull/s anywhere in the void
 const VOID_RADIATION_DEEP := 3.7      # extra hull/s once far from every cluster
 const VOID_SAFE_DEPTH := 25.0         # metres from the nearest cluster edge before it ramps up
@@ -100,6 +99,8 @@ var _server_has_powers := true
 ## Shared relics and powers (MatchPowers): this match has them; answers about our relics still
 ## on their way; planets a power is taking right now (one message for all of them).
 var _powers := false
+## The match's numbers, from the server. In solo play the usual ones.
+var _rules := MatchTuning.new()
 var _purse_wait := 0
 var _power_planets := {}
 var _power_hinted := false
@@ -640,7 +641,7 @@ const WHY_WARP := "THE EMERGENCY WARP WAS TOO MUCH"  # i18n
 func _damage_hull(amount: float, callout: String, why: String = "") -> void:
 	if state != GameState.PLAYING or _breach_grace > 0.0 or amount <= 0.0:
 		return
-	_progression.hull = maxf(0.0, _progression.hull - amount)
+	_progression.hull = maxf(0.0, _progression.hull - amount * _rules.share("hull_damage_pct"))
 	_hud.update_hull(_progression.hull, _progression.get_max_hull())
 	if _progression.hull <= 0.0:
 		_suit_breach(why)
@@ -1011,7 +1012,7 @@ func _update_waypoint(in_void: bool) -> void:
 func _on_beacon_awakened(cid: int, cname: String, total_awakened: int, world_pos: Vector3) -> void:
 	if state != GameState.PLAYING:
 		return
-	_collect_fuel(_ink_manager.max_fuel * 0.5, world_pos, Color(1.0, 0.86, 0.36), 10)
+	_collect_fuel(_ink_manager.max_fuel * _rules.share("beacon_fuel"), world_pos, Color(1.0, 0.86, 0.36), 10)
 	var banked := _bank_relics()
 	_progression.safe_cluster_id = cid
 	_repair_hull(world_pos)
@@ -1025,7 +1026,7 @@ func _on_beacon_awakened(cid: int, cname: String, total_awakened: int, world_pos
 		_hud.show_callout(I18n.t("★★★ ALL %d CLUSTERS AWAKENED! UNIVERSE RESTORED! ★★★") % _universe.clusters.size(), Color(1.0, 0.94, 0.46))
 	else:
 		var extra := ("  •  " + I18n.t("RELICS BANKED: %d") % banked) if banked > 0 else ""
-		_hud.show_callout(I18n.t("★ %s AWAKENED! (%d/%d)  •  +50%% FUEL, FULL HULL") % [cname.to_upper(), total_awakened, _universe.clusters.size()] + extra, Color(1.0, 0.9, 0.44))
+		_hud.show_callout(I18n.t("★ %s AWAKENED! (%d/%d)  •  +%d%% FUEL, FULL HULL") % [cname.to_upper(), total_awakened, _universe.clusters.size(), _rules.count("beacon_fuel")] + extra, Color(1.0, 0.9, 0.44))
 	if total_awakened == 2 and not (_in_match and _warp_hinted):
 		_warp_hinted = true
 		get_tree().create_timer(2.4).timeout.connect(func() -> void:
@@ -1154,11 +1155,11 @@ func _on_slingshot_boosted(world_pos: Vector3, boost_vel: Vector3) -> void:
 func _on_comet_harvested(world_pos: Vector3) -> void:
 	if state != GameState.PLAYING:
 		return
-	_collect_fuel(25.0, world_pos, Color(1.0, 0.76, 0.24), 10)
+	_collect_fuel(_rules.num("comet_fuel"), world_pos, Color(1.0, 0.76, 0.24), 10)
 	_fx_manager.spawn_shockwave(world_pos, Color(1.0, 0.86, 0.36), 4.2, 0.42)
 	_fx_manager.spawn_stardust_burst(world_pos, Color(1.0, 0.9, 0.42), 10, 5.0)
 	_audio_manager.play_sfx("comet")
-	_hud.show_callout(I18n.t("☄ GOLDEN COMET HARVESTED!  +25% FUEL"), Color(1.0, 0.9, 0.42))
+	_hud.show_callout(I18n.t("☄ GOLDEN COMET HARVESTED!  +%d%% FUEL") % _rules.count("comet_fuel"), Color(1.0, 0.9, 0.42))
 
 
 func _on_aegis_absorbed(world_pos: Vector3) -> void:
@@ -1187,9 +1188,9 @@ func _on_universe_wrapped(shift: Vector3, new_pos: Vector3) -> void:
 func _on_cluster_discovered(_cid: int, cname: String, total_disc: int) -> void:
 	if state != GameState.PLAYING:
 		return
-	_collect_fuel(10.0, _astronaut.global_position, Color(1.0, 0.9, 0.45), 5)
+	_collect_fuel(_rules.num("cluster_fuel"), _astronaut.global_position, Color(1.0, 0.9, 0.45), 5)
 	_audio_manager.play_sfx("discover")
-	_hud.show_callout(I18n.t("ENTERED %s  (%d/%d)  +10%% FUEL") % [cname.to_upper(), total_disc, _universe.clusters.size()], Color(1.0, 0.9, 0.45))
+	_hud.show_callout(I18n.t("ENTERED %s  (%d/%d)  +%d%% FUEL") % [cname.to_upper(), total_disc, _universe.clusters.size(), _rules.count("cluster_fuel")], Color(1.0, 0.9, 0.45))
 
 
 func _on_gravity_flipped(new_planet: Planetoid, _world_pos: Vector3) -> void:
@@ -1302,12 +1303,13 @@ func _on_rescue_pressed() -> void:
 	if state != GameState.PLAYING or is_breaking():
 		return
 	# The emergency warp strains the suit; if it cannot take the strain it is a breach.
-	if _breach_grace <= 0.0 and _progression.hull <= HULL_RESCUE_COST:
+	var strain := _rules.num("rescue_hull")
+	if _breach_grace <= 0.0 and _progression.hull <= strain:
 		_progression.hull = 0.0
 		_suit_breach(WHY_WARP)
 		return
 	if _breach_grace <= 0.0:
-		_progression.hull -= HULL_RESCUE_COST
+		_progression.hull -= strain
 	rescue_used.emit()
 	_hud.update_hull(_progression.hull, _progression.get_max_hull())
 	var safe_pos := _universe.get_rescue_position_near(_astronaut.position)
@@ -1315,7 +1317,7 @@ func _on_rescue_pressed() -> void:
 	_universe.update_streaming(safe_pos, safe_pos, true)
 	_camera_rig.snap_to_target()
 	_audio_manager.play_sfx("warp", -1.0, 0.9)
-	_hud.show_callout(I18n.t("EMERGENCY WARP  •  HULL -%d") % int(HULL_RESCUE_COST), Color(1.0, 0.62, 0.4))
+	_hud.show_callout(I18n.t("EMERGENCY WARP  •  HULL -%d") % int(strain), Color(1.0, 0.62, 0.4))
 
 
 func _on_crystal_bounced(_world_pos: Vector3) -> void:
@@ -1388,7 +1390,7 @@ func _collect_fuel(amount: float, world_pos: Vector3, color: Color, lights: int)
 func _on_orb_collected(world_pos: Vector3) -> void:
 	if state != GameState.PLAYING:
 		return
-	_collect_fuel(_universe.get_orb_fuel(_universe.current_cluster_id), world_pos, Color(1.0, 0.86, 0.36), 2)
+	_collect_fuel(_universe.get_orb_fuel(_universe.current_cluster_id) * _rules.share("orb_fuel_pct"), world_pos, Color(1.0, 0.86, 0.36), 2)
 	_fx_manager.spawn_stardust_burst(world_pos, Color(1.0, 0.9, 0.42), 6, 3.5)
 	_audio_manager.play_sfx("orb")
 
@@ -1501,7 +1503,7 @@ func _setup_multiplayer() -> void:
 		if _new_game and host_slot == _net.my_slot:
 			# A game just opened: it starts with what this player chose last time.
 			_new_game = false
-			var chosen := MatchHud.starting_settings(_identity.match_settings)
+			var chosen := MatchHud.starting_settings(_identity.match_settings, settings.get("usual"))
 			settings = settings.merged(chosen, true)
 			if not _server_has_powers:
 				settings.erase("powers")
@@ -1560,6 +1562,7 @@ func _on_match_started(info: Dictionary) -> void:
 	_match_players = info.get("players", [])
 	Factions.use_player_colors(_match_players)
 	_astronaut.set_ship_look(_my_ship(), Factions.color_index(Factions.me))
+	_apply_rules(MatchTuning.from_server(info.get("tuning")))
 	if _in_match and seed_val == _match_seed:
 		# Back after a dropped connection: same universe, just catch up.
 		_universe.apply_match_snapshot(info.get("planet_owners", PackedInt32Array()), info.get("beacon_owners", PackedInt32Array()), info.get("cluster_owners", PackedInt32Array()), info.get("trap_charge", {}))
@@ -1806,6 +1809,16 @@ func _on_rival_well(slot: int, pos: Vector3, loop_r: float, life: float, rmult: 
 
 # --- Shared relics and powers (MatchPowers) ---------------------------------------------
 
+## The numbers of this match; the usual ones, which solo play has, after it.
+func _apply_rules(rules: MatchTuning) -> void:
+	_rules = rules
+	_ink_manager.start_fuel = rules.num("start_fuel")
+	_ink_manager.jet_cost_share = rules.share("jet_cost_pct")
+	_ink_manager.sync_upgrade_stats()
+	_universe.orb_regrow_ms = rules.ms("orb_back_s")
+	_hud.power_panel.set_rules(rules)
+
+
 ## From the match's start info, also after a dropped link. Without "powers": a match (or solo
 ## play) where relics are everyone's own and only buy upgrades.
 func _apply_powers(info: Dictionary) -> void:
@@ -1828,6 +1841,7 @@ func _apply_powers(info: Dictionary) -> void:
 			return _astronaut.global_position if slot == Factions.me else _ghosts.render_pos_of(slot)
 		_power_show.planet_at = func(pid: int) -> Vector3: return _universe.planet_render_pos(pid, _astronaut.global_position)
 	_power_show.clear()
+	_power_show.guard_reach = _rules.num("guard_reach_m")
 	if not _powers:
 		return
 	var at: PackedFloat32Array = pic["relics"]
@@ -1914,7 +1928,7 @@ func _guarded_planets(slot: int, ship: Vector3) -> PackedInt32Array:
 	var out := PackedInt32Array()
 	var here := UniverseManager.wrap_pos(ship)
 	for p in _universe.planets:
-		if int(p["owner"]) == slot and UniverseManager.wrapped_dist(here, p["pos"]) <= MatchPowers.GUARD_REACH:
+		if int(p["owner"]) == slot and UniverseManager.wrapped_dist(here, p["pos"]) <= _rules.num("guard_reach_m"):
 			out.append(int(p["id"]))
 	return out
 
@@ -2088,7 +2102,7 @@ func _on_power_used(info: Dictionary) -> void:
 		_power_show.nova_warning(at, ids, col, float(info["ms"]) / 1000.0)
 		var hits_me := Array(ids).any(func(pid: int) -> bool: return int(_universe.planets[pid]["owner"]) == Factions.me)
 		if mine:
-			_hud.show_callout(I18n.t("NOVA IN 3 SECONDS"), col, 2.6)
+			_hud.show_callout(I18n.t("NOVA IN %d SECONDS") % roundi(float(info["ms"]) / 1000.0), col, 2.6)
 		elif hits_me:
 			_hud.show_banner(I18n.t("GUARD YOUR PLANETS!"), I18n.t("%s STARTS A NOVA") % _player_name(slot), col, 1.6, true)
 		if mine or hits_me or far < 90.0:
@@ -2228,6 +2242,7 @@ func _on_net_disconnected() -> void:
 func _restore_solo() -> void:
 	_end_break()
 	_in_match = false
+	_apply_rules(MatchTuning.new())
 	_apply_powers({})
 	_hud.set_look_editable(true)
 	_match_seed = -1

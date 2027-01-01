@@ -134,6 +134,11 @@ All of these run in the folder with `setup.sh`:
 
 It starts again by itself after a reboot.
 
+### Changing the rules
+
+Prices of powers, fuel, AI pilots, what a new game starts with: [MATCH_TUNING.md](MATCH_TUNING.md).
+No restart, no new app.
+
 ### Updating
 
 Matches in play end when the server restarts. From a release: `docker compose pull && docker
@@ -146,7 +151,7 @@ if one day an app is too old, it tells the player to update it.
 
 ### Backup
 
-The only thing worth keeping is the leaderboard:
+The leaderboard, and the rules you changed:
 
 ```bash
 docker compose exec -T game tar -cf - -C /data . > hopernova-backup.tar
