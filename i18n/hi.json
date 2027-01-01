@@ -71,7 +71,6 @@
  "COULDN'T GET BACK INTO THE GAME": "खेल में वापस नहीं जा सके",
  "CRAB": "केकड़ा",
  "CRESCENT": "अर्धचंद्र",
- "CRIMSON ESCAPE!  +8% FUEL": "लाल भँवर से बचे!  +8% ईंधन",
  "CYAN": "आसमानी",
  "Capture 5 clusters in a row with no breach and no emergency warp": "ढाँचा टूटे बिना और आपात वार्प के बिना लगातार 5 क्लस्टर जीतो",
  "Capture a Bloom cluster": "फूल के आकार का एक क्लस्टर जीतो",
@@ -232,10 +231,7 @@
  "ME": "मैं",
  "MEDIUM": "मध्यम",
  "METEOR HIT!": "उल्का टकराया!",
- "METEOR SHATTERED!  +5% FUEL": "उल्का चूर-चूर!  +5% ईंधन",
  "MICRO": "सूक्ष्म",
- "MINE HARVESTED!  +%d%% FUEL": "सुरंग से ईंधन लिया!  +%d%% ईंधन",
- "MINES HARVESTED: %d  +%d%% FUEL": "सुरंगों से ईंधन: %d  +%d%% ईंधन",
  "MOST CLUSTERS": "सबसे ज़्यादा क्लस्टर",
  "MOST PLANETS": "सबसे ज़्यादा ग्रह",
  "Marathon": "मैराथन",
@@ -359,7 +355,6 @@
  "SHIP UPGRADES": "यान अपग्रेड",
  "SHUTTLE": "शटल",
  "SLED": "स्लेज",
- "SLINGSHOT RING!  +4% FUEL": "गुलेल छल्ला!  +4% ईंधन",
  "SLIPSTREAM: %s": "स्लिपस्ट्रीम: %s",
  "SMALL": "छोटा",
  "SOLO": "अकेले",
@@ -444,7 +439,6 @@
  "Use the same pair of teleport planets 5 times in a row": "टेलीपोर्ट ग्रहों की एक ही जोड़ी लगातार 5 बार इस्तेमाल करो",
  "VIOLET": "बैंगनी",
  "VOID MINE!": "शून्य सुरंग!",
- "VORTEX CAPTURE!  +6% FUEL": "भँवर में फँसाया!  +6% ईंधन",
  "Victory Lap": "जीत का चक्कर",
  "Void Crosser": "शून्य के यात्री",
  "WAITING FOR THE HOST TO START…": "मेज़बान के शुरू करने का इंतज़ार…",
@@ -554,5 +548,6 @@
  "SOUNDS": "आवाज़ें",
  "ATMOSPHERE": "माहौल",
  "COPY LINK": "लिंक कॉपी करो",
- "LINK COPIED": "लिंक कॉपी हो गया"
+ "LINK COPIED": "लिंक कॉपी हो गया",
+ "YOUR UNIVERSE WILL BE REPLACED": "तुम्हारा ब्रह्मांड बदल दिया जाएगा"
 }

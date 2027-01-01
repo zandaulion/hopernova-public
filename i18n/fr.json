@@ -71,7 +71,6 @@
  "COULDN'T GET BACK INTO THE GAME": "IMPOSSIBLE DE REVENIR DANS LA PARTIE",
  "CRAB": "CRABE",
  "CRESCENT": "CROISSANT",
- "CRIMSON ESCAPE!  +8% FUEL": "ÉVASION CRAMOISIE !  +8% CARBURANT",
  "CYAN": "CYAN",
  "Capture 5 clusters in a row with no breach and no emergency warp": "Conquiers 5 amas de suite sans coque percée ni saut d'urgence",
  "Capture a Bloom cluster": "Conquiers un amas en forme de fleur",
@@ -232,10 +231,7 @@
  "ME": "MOI",
  "MEDIUM": "MOYEN",
  "METEOR HIT!": "MÉTÉORE !",
- "METEOR SHATTERED!  +5% FUEL": "MÉTÉORE PULVÉRISÉ !  +5% CARBURANT",
  "MICRO": "MICRO",
- "MINE HARVESTED!  +%d%% FUEL": "MINE RÉCOLTÉE !  +%d%% CARBURANT",
- "MINES HARVESTED: %d  +%d%% FUEL": "MINES RÉCOLTÉES : %d  +%d%% CARBURANT",
  "MOST CLUSTERS": "LE PLUS D'AMAS",
  "MOST PLANETS": "LE PLUS DE PLANÈTES",
  "Marathon": "Marathon",
@@ -359,7 +355,6 @@
  "SHIP UPGRADES": "AMÉLIORATIONS DU VAISSEAU",
  "SHUTTLE": "NAVETTE",
  "SLED": "LUGE",
- "SLINGSHOT RING!  +4% FUEL": "ANNEAU FRONDE !  +4% CARBURANT",
  "SLIPSTREAM: %s": "ASPIRATION : %s",
  "SMALL": "PETIT",
  "SOLO": "SOLO",
@@ -444,7 +439,6 @@
  "Use the same pair of teleport planets 5 times in a row": "Utilise 5 fois de suite la même paire de planètes téléporteurs",
  "VIOLET": "VIOLET",
  "VOID MINE!": "MINE DU VIDE !",
- "VORTEX CAPTURE!  +6% FUEL": "CAPTURÉ PAR LE VORTEX !  +6% CARBURANT",
  "Victory Lap": "Tour d'honneur",
  "Void Crosser": "Traverseur du vide",
  "WAITING FOR THE HOST TO START…": "ON ATTEND QUE L'HÔTE LANCE LA PARTIE…",
@@ -554,5 +548,6 @@
  "SOUNDS": "SONS",
  "ATMOSPHERE": "AMBIANCE",
  "COPY LINK": "COPIER LE LIEN",
- "LINK COPIED": "LIEN COPIÉ"
+ "LINK COPIED": "LIEN COPIÉ",
+ "YOUR UNIVERSE WILL BE REPLACED": "TON UNIVERS SERA REMPLACÉ"
 }

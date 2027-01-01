@@ -71,7 +71,6 @@
  "COULDN'T GET BACK INTO THE GAME": "НЕ ВДАЛОСЯ ПОВЕРНУТИСЯ В ГРУ",
  "CRAB": "КРАБ",
  "CRESCENT": "СЕРП",
- "CRIMSON ESCAPE!  +8% FUEL": "ВТЕЧА ВІД БАГРЯНОЇ!  +8% ПАЛЬНОГО",
  "CYAN": "БІРЮЗОВИЙ",
  "Capture 5 clusters in a row with no breach and no emergency warp": "Захопи 5 скупчень поспіль без пробою корпусу і без аварійного стрибка",
  "Capture a Bloom cluster": "Захопи скупчення у формі квітки",
@@ -232,10 +231,7 @@
  "ME": "Я",
  "MEDIUM": "СЕРЕДНІЙ",
  "METEOR HIT!": "УДАР МЕТЕОРА!",
- "METEOR SHATTERED!  +5% FUEL": "МЕТЕОР РОЗБИТО!  +5% ПАЛЬНОГО",
  "MICRO": "МІКРО",
- "MINE HARVESTED!  +%d%% FUEL": "МІНУ ЗІБРАНО!  +%d%% ПАЛЬНОГО",
- "MINES HARVESTED: %d  +%d%% FUEL": "ЗІБРАНО МІН: %d  +%d%% ПАЛЬНОГО",
  "MOST CLUSTERS": "НАЙБІЛЬШЕ СКУПЧЕНЬ",
  "MOST PLANETS": "НАЙБІЛЬШЕ ПЛАНЕТ",
  "Marathon": "Марафон",
@@ -359,7 +355,6 @@
  "SHIP UPGRADES": "ПОКРАЩЕННЯ КОРАБЛЯ",
  "SHUTTLE": "ШАТЛ",
  "SLED": "САНИ",
- "SLINGSHOT RING!  +4% FUEL": "КІЛЬЦЕ-РОГАТКА!  +4% ПАЛЬНОГО",
  "SLIPSTREAM: %s": "СЛІПСТРІМ: %s",
  "SMALL": "МАЛИЙ",
  "SOLO": "СОЛО",
@@ -444,7 +439,6 @@
  "Use the same pair of teleport planets 5 times in a row": "Скористайся тією самою парою планет-телепортів 5 разів поспіль",
  "VIOLET": "ФІОЛЕТОВИЙ",
  "VOID MINE!": "МІНА ПОРОЖНЕЧІ!",
- "VORTEX CAPTURE!  +6% FUEL": "ЗАТЯГНУЛО У ВИР!  +6% ПАЛЬНОГО",
  "Victory Lap": "Коло пошани",
  "Void Crosser": "Мандрівник порожнечі",
  "WAITING FOR THE HOST TO START…": "ЧЕКАЄМО, ПОКИ ХОСТ ПОЧНЕ…",
@@ -554,5 +548,6 @@
  "SOUNDS": "ЗВУКИ",
  "ATMOSPHERE": "АТМОСФЕРА",
  "COPY LINK": "КОПІЮВАТИ ЛІНК",
- "LINK COPIED": "ЛІНК СКОПІЙОВАНО"
+ "LINK COPIED": "ЛІНК СКОПІЙОВАНО",
+ "YOUR UNIVERSE WILL BE REPLACED": "ТВІЙ ВСЕСВІТ БУДЕ ЗАМІНЕНО"
 }

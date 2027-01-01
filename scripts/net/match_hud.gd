@@ -28,6 +28,8 @@ var _name_label: Label
 var _code := ""
 var _code_boxes: Array[Label] = []
 var _menu_status: Label
+var _join_status: Label
+var _joining := false # the last thing tried was joining with a code: its messages show by the code
 var _host_btn: Button
 var _join_btn: Button
 
@@ -68,6 +70,9 @@ var _clock_label: Label
 var _goal_label: Label
 var _away := PackedInt32Array()
 var _score_list: VBoxContainer
+var _score_box: VBoxContainer # the list and the +N line: takes the tap
+var _more_label: Label
+var _all_scores := false
 var _ends_at_ms: int = 0
 var _quit_btn: Button
 var _quit_armed_ms: int = -100000
@@ -123,6 +128,7 @@ func show_menu(pilot_name: String, status: String = "") -> void:
 	_menu.visible = true
 	if status == "":
 		_set_code("") # a fresh visit starts with empty boxes
+	_joining = false
 	_name_label.text = I18n.t("YOU ARE  %s") % pilot_name
 	set_status(status)
 	set_busy(false)
@@ -149,7 +155,9 @@ func set_pilot_name(pilot_name: String) -> void:
 
 
 func set_status(text: String) -> void:
-	_menu_status.text = text
+	_menu_status.text = "" if _joining else text
+	_join_status.text = text if _joining else ""
+	_join_status.visible = _join_status.text != ""
 
 
 func set_busy(busy: bool) -> void:
@@ -242,6 +250,10 @@ func _build_menu() -> void:
 	(boxes[1] as Button).flat = true
 	(boxes[1] as Button).pressed.connect(_open_pad)
 	jcol.add_child(boxes[0])
+	# What went wrong with the code, right under it.
+	_join_status = MenuKit.label("", 18, Color(1.0, 0.7, 0.45), HORIZONTAL_ALIGNMENT_CENTER, true)
+	_join_status.visible = false
+	jcol.add_child(_join_status)
 	var jgap := Control.new()
 	jgap.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	jcol.add_child(jgap)
@@ -249,7 +261,10 @@ func _build_menu() -> void:
 	_join_btn.pressed.connect(_emit_join)
 	jcol.add_child(_join_btn)
 
-	# Under the cards: what went wrong (a wrong code…), and the leaderboard.
+	join_pressed.connect(func(_c: String) -> void: _joining = true)
+	host_pressed.connect(func() -> void: _joining = false)
+
+	# Under the cards: what went wrong (the connection…), and the leaderboard.
 	var bottom := MenuKit.hbox(20, BoxContainer.ALIGNMENT_CENTER)
 	page.add_child(bottom)
 	_menu_status = MenuKit.label("", 18, Color(1.0, 0.7, 0.45), HORIZONTAL_ALIGNMENT_RIGHT, true)
@@ -259,6 +274,8 @@ func _build_menu() -> void:
 	board.add_theme_color_override("font_color", Color(0.95, 0.84, 0.54))
 	board.pressed.connect(func() -> void:
 		_board_return = _menu
+		set_status("")
+		_joining = false
 		board_pressed.emit())
 	bottom.add_child(board)
 	var balance := Control.new()
@@ -363,6 +380,8 @@ func _keep_shape_when_off(b: Button) -> void:
 ## Always starts empty: deleting an old code letter by letter is a chore.
 func _open_pad() -> void:
 	_pad_text = ""
+	if _joining:
+		set_status("") # a new try
 	_pad_refresh()
 	_menu.visible = false
 	_pad.visible = true
@@ -502,6 +521,7 @@ func update_lobby(players: Array, host_slot: int, my_slot: int, settings: Dictio
 	_ai_count_label.text = str(_pilots)
 	for b in _stepper:
 		b.visible = _is_host
+	_refresh_stepper()
 	_start_btn.visible = _is_host
 	_start_btn.disabled = players.size() < 1
 	_lobby_hint.text = I18n.t("PRESS START WHEN EVERYONE IS IN") if _is_host else I18n.t("WAITING FOR THE HOST TO START…")
@@ -706,6 +726,8 @@ func _build_lobby() -> void:
 	plus.pressed.connect(func() -> void: _set_ai(_pilots + 1, _ai_skill))
 	step[1].add_child(plus)
 	_stepper = [minus, plus]
+	for b in _stepper:
+		_keep_shape_when_off(b)
 	var skills: Array = MenuKit.well(4)
 	(skills[0] as Control).size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	pilots_parent.add_child(skills[0])
@@ -760,10 +782,19 @@ func _setting_row(parent: Control, title: String, bare := false) -> HBoxContaine
 	return w[1]
 
 
+## − and + are dimmed where they can go no further: at the people already in, and at the most pilots.
+func _refresh_stepper() -> void:
+	_stepper[0].disabled = _pilots <= maxi(PILOTS_MIN, _humans)
+	_stepper[1].disabled = _pilots >= Factions.MAX
+	for b in _stepper:
+		b.modulate.a = 0.3 if b.disabled else 1.0
+
+
 func _set_ai(pilots: int, skill: int) -> void:
 	_pilots = clampi(pilots, maxi(PILOTS_MIN, _humans), Factions.MAX)
 	_ai_skill = clampi(skill, 0, MatchBot.SKILL_NAMES.size() - 1)
 	_ai_count_label.text = str(_pilots)
+	_refresh_stepper()
 	if not _seat_args.is_empty():
 		_fill_seats(_seat_args[0], _seat_args[1], _seat_args[2])
 	_refresh_duration_buttons()
@@ -867,6 +898,7 @@ func remaining_ms() -> int:
 ## among them).
 func set_compact(on: bool) -> void:
 	_compact = on
+	_all_scores = not on
 	if _bar == null:
 		return
 	_bar.offset_top = 66 if on else 84
@@ -883,10 +915,17 @@ func set_compact(on: bool) -> void:
 func update_scores(rows: Array) -> void:
 	_last_rows = rows
 	var shown: Array = []
+	var extra := 0 # rows the small board leaves out
 	for i in range(rows.size()):
 		var mine := int(rows[i]["slot"]) == Factions.me
-		if not _compact or i < COMPACT_ROWS or mine:
+		if _all_scores or i < COMPACT_ROWS or mine:
 			shown.append([i + 1, rows[i]])
+		if i >= COMPACT_ROWS and not mine:
+			extra += 1
+	# With nothing to open or close, the board lets touches through.
+	_score_box.mouse_filter = Control.MOUSE_FILTER_STOP if extra > 0 else Control.MOUSE_FILTER_IGNORE
+	_more_label.visible = extra > 0
+	_more_label.text = "▲" if _all_scores else "+%d ▼" % extra
 	var kids: Array = []
 	for k in _score_list.get_children():
 		if not k.is_queued_for_deletion():
@@ -992,19 +1031,35 @@ func _build_bar() -> void:
 	_score_list = VBoxContainer.new()
 	_score_list.add_theme_constant_override("separation", 0)
 	_score_list.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_bar.add_child(_score_list)
+	# A tap on the board opens it to everyone, or closes it to the best three and you.
+	_score_box = VBoxContainer.new()
+	_score_box.add_theme_constant_override("separation", 0)
+	_score_box.size_flags_horizontal = Control.SIZE_SHRINK_END # only the names take the tap, not the sky beside them
+	_score_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_score_box.gui_input.connect(func(ev: InputEvent) -> void:
+		var tap := ev as InputEventMouseButton
+		if tap and tap.pressed and tap.button_index == MOUSE_BUTTON_LEFT:
+			_all_scores = not _all_scores
+			update_scores(_last_rows))
+	_bar.add_child(_score_box)
+	_score_box.add_child(_score_list)
+	_more_label = _label("", 17, Color(0.81, 0.90, 0.95))
+	_more_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_more_label.visible = false
+	_score_box.add_child(_more_label)
 	var leave_row := HBoxContainer.new()
 	leave_row.alignment = BoxContainer.ALIGNMENT_END
 	_bar.add_child(leave_row)
 	_quit_btn = _button(I18n.k("✕ LEAVE"), Vector2(170, 56), 17, Color(0.59, 0.72, 0.80, 0.6), Color(0.08, 0.14, 0.18, 0.75))
 	_quit_btn.pressed.connect(func() -> void:
 		# Two taps, so a stray touch does not end the match.
-		if GameClock.msec() - _quit_armed_ms < 3000:
+		if GameClock.msec() - _quit_armed_ms < HUDController.TAP_AGAIN_MS:
+			_quit_armed_ms = -100000
 			leave_pressed.emit()
 		else:
 			_quit_armed_ms = GameClock.msec()
 			_quit_btn.text = I18n.k("TAP AGAIN")
-			get_tree().create_timer(3.0).timeout.connect(func() -> void: _quit_btn.text = I18n.t("✕ LEAVE")))
+			get_tree().create_timer(HUDController.TAP_AGAIN_MS / 1000.0).timeout.connect(func() -> void: _quit_btn.text = I18n.t("✕ LEAVE")))
 	leave_row.add_child(_quit_btn)
 	SoftGlow.attach(_bar, 0.6, Vector2(6.0, 0.0), 46) # behind the clock and scores
 

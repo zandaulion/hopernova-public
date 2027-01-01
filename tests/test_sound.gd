@@ -47,9 +47,11 @@ func _process(_d: float) -> bool:
 		check(am.last_played == "tap", "a button taps")
 		hud.close_top_overlay()
 		hud._vol_effects.value = 0.5
+		check(not am.is_muted(), "moving a slider turns the sound back on")
 		hud._vol_atmosphere.value = 0.0
 		hud._vol_effects.drag_ended.emit(true)
 		check(AudioServer.is_bus_mute(AudioServer.get_bus_index("Atmosphere")), "a volume at zero is silent")
+		am.set_muted(true)
 		var again := AudioManager.new()
 		root.add_child(again)
 		check(again.is_muted() and is_equal_approx(again.effects_volume, 0.5) and again.atmosphere_volume == 0.0, "the choices are kept")

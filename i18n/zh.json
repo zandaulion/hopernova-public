@@ -71,7 +71,6 @@
  "COULDN'T GET BACK INTO THE GAME": "没能回到游戏",
  "CRAB": "螃蟹",
  "CRESCENT": "新月",
- "CRIMSON ESCAPE!  +8% FUEL": "逃出深红漩涡！  +8% 燃料",
  "CYAN": "青色",
  "Capture 5 clusters in a row with no breach and no emergency warp": "连续占领 5 个星团，期间船体不破损，也不用紧急跃迁",
  "Capture a Bloom cluster": "占领一个花形星团",
@@ -232,10 +231,7 @@
  "ME": "我",
  "MEDIUM": "中",
  "METEOR HIT!": "被陨石击中！",
- "METEOR SHATTERED!  +5% FUEL": "陨石粉碎！  +5% 燃料",
  "MICRO": "微型",
- "MINE HARVESTED!  +%d%% FUEL": "回收了太空雷！  +%d%% 燃料",
- "MINES HARVESTED: %d  +%d%% FUEL": "回收的太空雷：%d  +%d%% 燃料",
  "MOST CLUSTERS": "星团最多",
  "MOST PLANETS": "行星最多",
  "Marathon": "马拉松",
@@ -359,7 +355,6 @@
  "SHIP UPGRADES": "飞船升级",
  "SHUTTLE": "穿梭机",
  "SLED": "雪橇",
- "SLINGSHOT RING!  +4% FUEL": "弹弓环！  +4% 燃料",
  "SLIPSTREAM: %s": "尾流：%s",
  "SMALL": "小",
  "SOLO": "单人",
@@ -444,7 +439,6 @@
  "Use the same pair of teleport planets 5 times in a row": "连续 5 次使用同一对传送行星",
  "VIOLET": "紫色",
  "VOID MINE!": "虚空雷！",
- "VORTEX CAPTURE!  +6% FUEL": "漩涡捕获！  +6% 燃料",
  "Victory Lap": "胜利绕场",
  "Void Crosser": "深空穿越者",
  "WAITING FOR THE HOST TO START…": "等待房主开始…",
@@ -554,5 +548,6 @@
  "SOUNDS": "音效",
  "ATMOSPHERE": "环境音",
  "COPY LINK": "复制链接",
- "LINK COPIED": "链接已复制"
+ "LINK COPIED": "链接已复制",
+ "YOUR UNIVERSE WILL BE REPLACED": "现在的宇宙会消失"
 }

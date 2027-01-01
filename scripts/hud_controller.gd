@@ -54,6 +54,7 @@ var _hull_bar: ProgressBar
 var _hull_bar_fill: StyleBoxFlat
 var _hull_label: Label
 var _last_hull_text: String = ""
+var _last_hull := 100.0
 var _compass_label: Label
 var _capture_label: Label
 
@@ -71,6 +72,7 @@ var _jet_pulse_t := 0.0
 var _hop_hint: Label
 var _follow_btn: Button
 var _upgrades_btn: Button
+var _lights: CollectLights # what you collect, flying to the bar or counter it fills
 var _mute_btn: Button
 var _offscreen_btn: Button
 var _rescue_btn: Button
@@ -85,6 +87,8 @@ var _continue_sub: Label
 var _captured_shown := Vector2i.ZERO # clusters captured, of how many: the line under CONTINUE
 var _continue_ring: MenuIcon
 var _new_title: Label
+var _new_sub: Label
+var _new_armed_ms := -100000
 var how_to: HowToScreen
 var _pause_overlay: Control
 var _pause_title: Label
@@ -92,6 +96,7 @@ var _pause_sub: Label
 var _pause_exit: Button
 var _vol_effects: HSlider
 var _vol_atmosphere: HSlider
+var _vol_kept := Vector2.ONE # effects, atmosphere: the volumes behind the sliders, which show 0 while muted
 var _pause_btn: Button
 var _trophy_btn: Button
 var _pause_in_match: bool = false
@@ -125,6 +130,7 @@ var _waypoint_box: StyleBoxFlat
 ## Compact HUD (the default): the info column shrinks to the guidance lines, the buttons to
 ## symbols, the fuel panel to two thin bars. MORE / LESS switches; the choice is kept.
 const HUD_CFG := "user://hud.cfg"
+const TAP_AGAIN_MS := 5000 # how long a button that asks TAP AGAIN waits for the second tap
 const HUD_GAP := 18.0 # what the HUD keeps from the sides by itself
 var _compact: bool = true
 var _hud_toggle_btn: Button
@@ -188,12 +194,33 @@ func show_title_screen(has_save: bool, captured_count: int, total_clusters: int)
 		_refresh_continue_line()
 		_continue_ring.value = float(captured_count) / maxf(1.0, float(total_clusters))
 		_continue_ring.queue_redraw()
-		_new_title.text = I18n.k("NEW UNIVERSE")
-	else:
-		_new_title.text = I18n.k("EXPLORE THE UNIVERSE")
-	# One gold button on the screen: CONTINUE, or the solo universe when there is no save.
-	_style_title_tile(_new_btn, not has_save)
+	_disarm_new_universe()
 	_refresh_achievement_count()
+
+
+## A new universe replaces the saved one, so with a save it takes two taps.
+func _on_new_universe_tapped() -> void:
+	if not _continue_card.visible or GameClock.msec() - _new_armed_ms < TAP_AGAIN_MS:
+		_disarm_new_universe()
+		new_universe_pressed.emit()
+		return
+	_new_armed_ms = GameClock.msec()
+	_new_title.text = I18n.k("TAP AGAIN")
+	_new_sub.text = I18n.k("YOUR UNIVERSE WILL BE REPLACED")
+	for l in [_new_title, _new_sub]:
+		l.add_theme_color_override("font_color", Color(1.0, 0.7, 0.45)) # as every other warning
+	var armed := _new_armed_ms
+	get_tree().create_timer(TAP_AGAIN_MS / 1000.0).timeout.connect(func() -> void:
+		if _new_armed_ms == armed:
+			_disarm_new_universe())
+
+
+func _disarm_new_universe() -> void:
+	_new_armed_ms = -100000
+	_new_title.text = I18n.k("NEW UNIVERSE") if _continue_card.visible else I18n.k("EXPLORE THE UNIVERSE")
+	_new_sub.text = I18n.k("SOLO  •  WORKS OFFLINE")
+	# One gold button on the screen: CONTINUE, or the solo universe when there is no save.
+	_style_title_tile(_new_btn, not _continue_card.visible)
 
 
 func _refresh_continue_line() -> void:
@@ -204,6 +231,7 @@ func show_gameplay_hud() -> void:
 	_title_overlay.visible = false
 	_upgrade_overlay.visible = false
 	_gameplay_hud.visible = true
+	_lights.clear()
 	_callout_label.modulate.a = 0.0
 	_offscreen_btn.visible = false
 	_rescue_btn.visible = false
@@ -299,13 +327,19 @@ func update_progression(prog: ProgressionManager) -> void:
 		return
 	_last_prog = prog
 	var can_buy := prog.can_afford_any_upgrade()
+	var banked := prog.relics
+	var carried := prog.carried_relics.size()
+	if _lights: # those still flying, and those about to turn from carried to banked
+		banked = maxi(0, banked - _lights.relics_on_the_way(false) - _lights.relics_to_fill())
+		carried = maxi(0, carried - _lights.relics_on_the_way(true)) + _lights.relics_to_fill()
+		_lights.set_carried(carried)
 	if _upgrades_btn:
 		if _compact:
-			_upgrades_btn.text = "✦ %d" % prog.relics if prog.carried_relics.is_empty() else "✦ %d+%d" % [prog.relics, prog.carried_relics.size()]
-		elif prog.carried_relics.is_empty():
-			_upgrades_btn.text = I18n.t("✦ %d  SHIP") % prog.relics
+			_upgrades_btn.text = "✦ %d" % banked if carried == 0 else "✦ %d  ✧ %d" % [banked, carried]
+		elif carried == 0:
+			_upgrades_btn.text = I18n.t("✦ %d  SHIP") % banked
 		else:
-			_upgrades_btn.text = I18n.t("✦ %d (+%d CARRIED)  SHIP") % [prog.relics, prog.carried_relics.size()]
+			_upgrades_btn.text = I18n.t("✦ %d (+%d CARRIED)  SHIP") % [banked, carried]
 		if can_buy:
 			_style_pill_button(_upgrades_btn, Color(1.0, 0.52, 0.9), Color(0.28, 0.1, 0.24, 0.92), 2)
 		else:
@@ -340,7 +374,7 @@ func update_fuel(current: float, maximum: float, jet_active_or_armed: bool) -> v
 	var pct := int(roundf((current / maxf(maximum, 1.0)) * 100.0))
 	if _fuel_bar:
 		_fuel_bar.max_value = maximum
-		_fuel_bar.value = current
+		_show_fuel()
 	if _fuel_title_label:
 		if jet_active_or_armed:
 			_fuel_title_label.text = I18n.t("» JET ARMED %d/%d — SWIPE THE WAY YOU WANT TO GO") % [int(current), int(maximum)]
@@ -365,6 +399,50 @@ func update_fuel(current: float, maximum: float, jet_active_or_armed: bool) -> v
 		else:
 			# Awake (the jet is the way on) it is drawn as selected, so it stands out.
 			_style_tool_button(_jet_btn, Color(0.22, 0.96, 1.0), jet_active_or_armed or _jet_wanted)
+
+
+## The bar waits for the lights that are still on their way to it.
+func _show_fuel() -> void:
+	_fuel_bar.value = maxf(0.0, float(_last_fuel[0]) - (_lights.on_the_way(_fuel_bar) if _lights else 0.0))
+
+
+## Fuel was collected at a place in the world: lights carry it to the bar. gained: what fitted in.
+func collect_fuel(world_pos: Vector3, gained: float, color: Color, lights: int) -> void:
+	_lights.fuel(_on_screen(world_pos), gained, color, lights)
+	_show_fuel()
+
+
+func _show_hull() -> void:
+	_hull_bar.value = maxf(0.0, _last_hull - (_lights.on_the_way(_hull_bar) if _lights else 0.0))
+
+
+## The hull was mended at once, by a beacon: green lights show from where.
+func collect_hull(world_pos: Vector3, gained: float) -> void:
+	_lights.hull(_on_screen(world_pos), gained, Color(0.45, 1.0, 0.62), clampi(ceili(gained / 8.0), 2, 8))
+	_show_hull()
+
+
+## A planet fills a bar little by little: called every frame.
+func bar_filling(hull: bool) -> void:
+	_lights.shimmer(hull)
+
+
+## A relic flies to its counter; carried: not banked yet.
+func collect_relic(world_pos: Vector3, carried: bool) -> void:
+	_lights.relic(_on_screen(world_pos), carried)
+
+
+func bank_relics(count: int) -> void:
+	_lights.bank(count)
+
+
+func lose_relics(count: int) -> void:
+	_lights.lose(count)
+
+
+func _on_screen(world_pos: Vector3) -> Vector2:
+	var cam := get_viewport().get_camera_3d()
+	return cam.unproject_position(world_pos) if cam else _lights.size * 0.5
 
 
 ## wanted: the jet is the way on now. need_fuel: but there is too little fuel. coach: show
@@ -402,7 +480,8 @@ func update_hull(current: float, maximum: float) -> void:
 	if _hull_bar == null:
 		return
 	_hull_bar.max_value = maximum
-	_hull_bar.value = current
+	_last_hull = current
+	_show_hull()
 	var ratio := current / maxf(maximum, 1.0)
 	if ratio < 0.3:
 		_hull_bar_fill.bg_color = Color(1.0, 0.32, 0.3, 0.98)
@@ -679,6 +758,7 @@ func set_muted_label(muted: bool) -> void:
 			_mute_btn.text = I18n.t("♪ OFF") if muted else "♪"
 		else:
 			_mute_btn.text = I18n.t("SFX OFF") if muted else I18n.t("SFX ON")
+	_show_volumes()
 
 
 func _dir_to_arrow(v: Vector3) -> String:
@@ -1154,6 +1234,13 @@ func _build_ui() -> void:
 	_hop_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_hop_hint.visible = false
 	_gameplay_hud.add_child(_hop_hint)
+	_lights = CollectLights.new()
+	_gameplay_hud.add_child(_lights)
+	_lights.setup(_fuel_bar, _hull_bar, _upgrades_btn)
+	_lights.bars_changed.connect(func() -> void:
+		_show_fuel()
+		_show_hull())
+	_lights.relics_changed.connect(func() -> void: update_progression(_last_prog))
 
 	update_fuel(70.0, 100.0, false)
 	var cfg := ConfigFile.new()
@@ -1408,7 +1495,8 @@ func _build_ui() -> void:
 	var solo := _title_tile(MenuIcon.Kind.PLANET, MenuKit.CYAN, Color(0.04, 0.14, 0.2, 0.86), I18n.k("SOLO  •  WORKS OFFLINE"), Color(0.65, 0.79, 0.84))
 	_new_btn = solo[0]
 	_new_title = solo[1]
-	_new_btn.pressed.connect(func() -> void: new_universe_pressed.emit())
+	_new_sub = (_new_btn.get_meta("labels") as Array)[1]
+	_new_btn.pressed.connect(_on_new_universe_tapped)
 	tiles.add_child(solo[2])
 	var friends := _title_tile(MenuIcon.Kind.FRIENDS, MenuKit.PINK, Color(0.2, 0.06, 0.09, 0.86), I18n.k("SAME UNIVERSE  •  RACE THE CLOCK"), Color(0.91, 0.71, 0.79))
 	_friends_btn = friends[0]
@@ -1552,15 +1640,35 @@ func _volume_slider(row: Control, text: String) -> HSlider:
 	row.add_child(col)
 	col.add_child(MenuKit.label(text, 16, MenuKit.MUTED, HORIZONTAL_ALIGNMENT_CENTER))
 	var s := MenuKit.slider(Vector2(200, 48))
-	s.value_changed.connect(func(_v: float) -> void: volumes_changed.emit(_vol_effects.value, _vol_atmosphere.value, false))
-	s.drag_ended.connect(func(_changed: bool) -> void: volumes_changed.emit(_vol_effects.value, _vol_atmosphere.value, true))
+	s.value_changed.connect(func(_v: float) -> void: _on_volume_moved(s, false))
+	s.drag_ended.connect(func(_changed: bool) -> void: _on_volume_moved(s, true))
 	col.add_child(s)
 	return s
 
 
 func set_volumes(effects: float, atmosphere: float) -> void:
-	_vol_effects.set_value_no_signal(effects)
-	_vol_atmosphere.set_value_no_signal(atmosphere)
+	_vol_kept = Vector2(effects, atmosphere)
+	_show_volumes()
+
+
+## Muted, both sliders are empty.
+func _show_volumes() -> void:
+	if _vol_atmosphere:
+		_vol_effects.set_value_no_signal(0.0 if _muted else _vol_kept.x)
+		_vol_atmosphere.set_value_no_signal(0.0 if _muted else _vol_kept.y)
+
+
+## Moving a slider while muted turns the sound back on; the other goes back to its volume.
+func _on_volume_moved(s: HSlider, save: bool) -> void:
+	if _muted and s.value <= 0.0:
+		return
+	if s == _vol_effects:
+		_vol_kept.x = s.value
+	else:
+		_vol_kept.y = s.value
+	if _muted:
+		mute_toggled.emit() # comes back as set_muted_label(false)
+	volumes_changed.emit(_vol_kept.x, _vol_kept.y, save)
 
 
 ## Opens the pause card; in a match the game goes on behind it.

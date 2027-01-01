@@ -71,7 +71,6 @@
  "COULDN'T GET BACK INTO THE GAME": "NO SE PUDO VOLVER A LA PARTIDA",
  "CRAB": "CANGREJO",
  "CRESCENT": "MEDIALUNA",
- "CRIMSON ESCAPE!  +8% FUEL": "¡HUIDA CARMESÍ!  +8% COMBUSTIBLE",
  "CYAN": "CIAN",
  "Capture 5 clusters in a row with no breach and no emergency warp": "Conquista 5 cúmulos seguidos sin romper el casco ni usar el salto de emergencia",
  "Capture a Bloom cluster": "Conquista un cúmulo con forma de flor",
@@ -232,10 +231,7 @@
  "ME": "YO",
  "MEDIUM": "MEDIANO",
  "METEOR HIT!": "¡IMPACTO DE METEORO!",
- "METEOR SHATTERED!  +5% FUEL": "¡METEORO PULVERIZADO!  +5% COMBUSTIBLE",
  "MICRO": "MICRO",
- "MINE HARVESTED!  +%d%% FUEL": "¡MINA RECOGIDA!  +%d%% COMBUSTIBLE",
- "MINES HARVESTED: %d  +%d%% FUEL": "MINAS RECOGIDAS: %d  +%d%% COMBUSTIBLE",
  "MOST CLUSTERS": "MÁS CÚMULOS",
  "MOST PLANETS": "MÁS PLANETAS",
  "Marathon": "Maratón",
@@ -359,7 +355,6 @@
  "SHIP UPGRADES": "MEJORAS DE LA NAVE",
  "SHUTTLE": "LANZADERA",
  "SLED": "TRINEO",
- "SLINGSHOT RING!  +4% FUEL": "¡ANILLO TIRACHINAS!  +4% COMBUSTIBLE",
  "SLIPSTREAM: %s": "REBUFO: %s",
  "SMALL": "PEQUEÑO",
  "SOLO": "SOLO",
@@ -444,7 +439,6 @@
  "Use the same pair of teleport planets 5 times in a row": "Usa la misma pareja de planetas teletransporte 5 veces seguidas",
  "VIOLET": "VIOLETA",
  "VOID MINE!": "¡MINA DEL VACÍO!",
- "VORTEX CAPTURE!  +6% FUEL": "¡ATRAPADO POR EL VÓRTICE!  +6% COMBUSTIBLE",
  "Victory Lap": "Vuelta de honor",
  "Void Crosser": "Viajero del vacío",
  "WAITING FOR THE HOST TO START…": "ESPERANDO A QUE EL ANFITRIÓN EMPIECE…",
@@ -554,5 +548,6 @@
  "SOUNDS": "SONIDOS",
  "ATMOSPHERE": "AMBIENTE",
  "COPY LINK": "COPIAR ENLACE",
- "LINK COPIED": "ENLACE COPIADO"
+ "LINK COPIED": "ENLACE COPIADO",
+ "YOUR UNIVERSE WILL BE REPLACED": "TU UNIVERSO SERÁ REEMPLAZADO"
 }

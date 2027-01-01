@@ -71,7 +71,6 @@
  "COULDN'T GET BACK INTO THE GAME": "게임에 돌아가지 못했어요",
  "CRAB": "게",
  "CRESCENT": "초승달",
- "CRIMSON ESCAPE!  +8% FUEL": "진홍 소용돌이 탈출!  +8% 연료",
  "CYAN": "청록",
  "Capture 5 clusters in a row with no breach and no emergency warp": "선체 파손과 긴급 워프 없이 성단 5개 연속 점령하기",
  "Capture a Bloom cluster": "꽃 모양 성단 점령하기",
@@ -232,10 +231,7 @@
  "ME": "나",
  "MEDIUM": "보통",
  "METEOR HIT!": "운석 충돌!",
- "METEOR SHATTERED!  +5% FUEL": "운석 파괴!  +5% 연료",
  "MICRO": "초소형",
- "MINE HARVESTED!  +%d%% FUEL": "기뢰 수거!  +%d%% 연료",
- "MINES HARVESTED: %d  +%d%% FUEL": "수거한 기뢰: %d  +%d%% 연료",
  "MOST CLUSTERS": "성단 최다",
  "MOST PLANETS": "행성 최다",
  "Marathon": "마라톤",
@@ -359,7 +355,6 @@
  "SHIP UPGRADES": "함선 업그레이드",
  "SHUTTLE": "셔틀",
  "SLED": "썰매",
- "SLINGSHOT RING!  +4% FUEL": "새총 고리!  +4% 연료",
  "SLIPSTREAM: %s": "슬립스트림: %s",
  "SMALL": "작음",
  "SOLO": "혼자 하기",
@@ -444,7 +439,6 @@
  "Use the same pair of teleport planets 5 times in a row": "같은 순간이동 행성 한 쌍을 5번 연속 쓰기",
  "VIOLET": "보라",
  "VOID MINE!": "공허 기뢰!",
- "VORTEX CAPTURE!  +6% FUEL": "소용돌이 포획!  +6% 연료",
  "Victory Lap": "승리의 한 바퀴",
  "Void Crosser": "공허 횡단자",
  "WAITING FOR THE HOST TO START…": "방장이 시작하기를 기다리는 중…",
@@ -554,5 +548,6 @@
  "SOUNDS": "효과음",
  "ATMOSPHERE": "배경음",
  "COPY LINK": "링크 복사",
- "LINK COPIED": "링크 복사됨"
+ "LINK COPIED": "링크 복사됨",
+ "YOUR UNIVERSE WILL BE REPLACED": "지금 우주가 새 우주로 바뀌어요"
 }

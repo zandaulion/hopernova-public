@@ -71,7 +71,6 @@
  "COULDN'T GET BACK INTO THE GAME": "تعذّرت العودة إلى اللعبة",
  "CRAB": "سرطان",
  "CRESCENT": "هلال",
- "CRIMSON ESCAPE!  +8% FUEL": "نجاة من القرمزي!  +8% وقود",
  "CYAN": "سماوي",
  "Capture 5 clusters in a row with no breach and no emergency warp": "استولِ على 5 عناقيد متتالية دون ثقب في الهيكل ودون قفزة طوارئ",
  "Capture a Bloom cluster": "استولِ على عنقود على شكل زهرة",
@@ -232,10 +231,7 @@
  "ME": "أنا",
  "MEDIUM": "متوسط",
  "METEOR HIT!": "ضربة نيزك!",
- "METEOR SHATTERED!  +5% FUEL": "تحطّم النيزك!  +5% وقود",
  "MICRO": "صغير جدًا",
- "MINE HARVESTED!  +%d%% FUEL": "جُمع اللغم!  +%d%% وقود",
- "MINES HARVESTED: %d  +%d%% FUEL": "ألغام مجموعة: %d  +%d%% وقود",
  "MOST CLUSTERS": "أكثر العناقيد",
  "MOST PLANETS": "أكثر الكواكب",
  "Marathon": "ماراثون",
@@ -359,7 +355,6 @@
  "SHIP UPGRADES": "ترقيات المركبة",
  "SHUTTLE": "مكوك",
  "SLED": "مزلجة",
- "SLINGSHOT RING!  +4% FUEL": "حلقة المقلاع!  +4% وقود",
  "SLIPSTREAM: %s": "تيار السحب: %s",
  "SMALL": "صغير",
  "SOLO": "فردي",
@@ -444,7 +439,6 @@
  "Use the same pair of teleport planets 5 times in a row": "استخدم زوج كواكب الانتقال نفسه 5 مرات متتالية",
  "VIOLET": "بنفسجي",
  "VOID MINE!": "لغم الفراغ!",
- "VORTEX CAPTURE!  +6% FUEL": "ابتلعتك الدوامة!  +6% وقود",
  "Victory Lap": "جولة النصر",
  "Void Crosser": "عابر الفراغ",
  "WAITING FOR THE HOST TO START…": "بانتظار أن يبدأ المضيف…",
@@ -554,5 +548,6 @@
  "SOUNDS": "المؤثرات",
  "ATMOSPHERE": "الأجواء",
  "COPY LINK": "نسخ الرابط",
- "LINK COPIED": "تم نسخ الرابط"
+ "LINK COPIED": "تم نسخ الرابط",
+ "YOUR UNIVERSE WILL BE REPLACED": "سيُستبدل كونك الحالي"
 }

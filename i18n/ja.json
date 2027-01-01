@@ -71,7 +71,6 @@
  "COULDN'T GET BACK INTO THE GAME": "ゲームにもどれなかった",
  "CRAB": "カニ",
  "CRESCENT": "三日月",
- "CRIMSON ESCAPE!  +8% FUEL": "深紅の渦から脱出！  +8% 燃料",
  "CYAN": "シアン",
  "Capture 5 clusters in a row with no breach and no emergency warp": "船体破損も緊急ワープもなしで続けて5つのクラスターを占領する",
  "Capture a Bloom cluster": "花の形のクラスターを占領する",
@@ -232,10 +231,7 @@
  "ME": "自分",
  "MEDIUM": "中",
  "METEOR HIT!": "隕石が命中！",
- "METEOR SHATTERED!  +5% FUEL": "隕石を粉砕！  +5% 燃料",
  "MICRO": "極小",
- "MINE HARVESTED!  +%d%% FUEL": "機雷を回収！  +%d%% 燃料",
- "MINES HARVESTED: %d  +%d%% FUEL": "回収した機雷：%d  +%d%% 燃料",
  "MOST CLUSTERS": "クラスター最多",
  "MOST PLANETS": "惑星最多",
  "Marathon": "マラソン",
@@ -359,7 +355,6 @@
  "SHIP UPGRADES": "船のアップグレード",
  "SHUTTLE": "シャトル",
  "SLED": "そり",
- "SLINGSHOT RING!  +4% FUEL": "スリングショットリング！  +4% 燃料",
  "SLIPSTREAM: %s": "スリップストリーム：%s",
  "SMALL": "小",
  "SOLO": "ソロ",
@@ -444,7 +439,6 @@
  "Use the same pair of teleport planets 5 times in a row": "同じテレポート惑星のペアを5回続けて使う",
  "VIOLET": "バイオレット",
  "VOID MINE!": "虚空の機雷！",
- "VORTEX CAPTURE!  +6% FUEL": "渦で捕獲！  +6% 燃料",
  "Victory Lap": "ウイニングラン",
  "Void Crosser": "虚空をこえる者",
  "WAITING FOR THE HOST TO START…": "ホストの開始を待っています…",
@@ -554,5 +548,6 @@
  "SOUNDS": "効果音",
  "ATMOSPHERE": "環境音",
  "COPY LINK": "リンクをコピー",
- "LINK COPIED": "コピーしました"
+ "LINK COPIED": "コピーしました",
+ "YOUR UNIVERSE WILL BE REPLACED": "今の宇宙はなくなります"
 }

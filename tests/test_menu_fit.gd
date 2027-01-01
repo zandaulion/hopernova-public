@@ -64,6 +64,8 @@ func _process(_d: float) -> bool:
 				(bd as Control).size = Vector2(1280, 720)
 			I18n.set_language(langs[li])
 			hud.show_title_screen(true, 14, 40)
+			hud._new_armed_ms = -100000
+			hud._new_btn.pressed.emit() # the warning is the longest it gets
 		1:
 			inside(hud._title_overlay, "title")
 			hud.how_to.open()
@@ -76,6 +78,8 @@ func _process(_d: float) -> bool:
 			hud.how_to.close()
 			hud.hide_title_screen()
 			mh.show_menu("PLUCKY WALRUS")
+			mh._joining = true
+			mh.set_status(I18n.server("NO GAME WITH CODE BALO"))
 		3:
 			inside(mh._menu, "friends screen")
 			mh._open_pad()

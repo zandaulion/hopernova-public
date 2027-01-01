@@ -71,7 +71,6 @@
  "COULDN'T GET BACK INTO THE GAME": "KEIN WEG ZURÜCK INS SPIEL",
  "CRAB": "KRABBE",
  "CRESCENT": "SICHEL",
- "CRIMSON ESCAPE!  +8% FUEL": "PURPURNE FLUCHT!  +8% TREIBSTOFF",
  "CYAN": "CYAN",
  "Capture 5 clusters in a row with no breach and no emergency warp": "Erobere 5 Sternhaufen in Folge ohne Hüllenbruch und ohne Notsprung",
  "Capture a Bloom cluster": "Erobere einen blütenförmigen Sternhaufen",
@@ -232,10 +231,7 @@
  "ME": "ICH",
  "MEDIUM": "MITTEL",
  "METEOR HIT!": "METEORTREFFER!",
- "METEOR SHATTERED!  +5% FUEL": "METEOR ZERSCHMETTERT!  +5% TREIBSTOFF",
  "MICRO": "WINZIG",
- "MINE HARVESTED!  +%d%% FUEL": "MINE GEERNTET!  +%d%% TREIBSTOFF",
- "MINES HARVESTED: %d  +%d%% FUEL": "MINEN GEERNTET: %d  +%d%% TREIBSTOFF",
  "MOST CLUSTERS": "MEISTE STERNHAUFEN",
  "MOST PLANETS": "MEISTE PLANETEN",
  "Marathon": "Marathon",
@@ -359,7 +355,6 @@
  "SHIP UPGRADES": "SCHIFFS-UPGRADES",
  "SHUTTLE": "SHUTTLE",
  "SLED": "SCHLITTEN",
- "SLINGSHOT RING!  +4% FUEL": "SCHLEUDERRING!  +4% TREIBSTOFF",
  "SLIPSTREAM: %s": "WINDSCHATTEN: %s",
  "SMALL": "KLEIN",
  "SOLO": "SOLO",
@@ -444,7 +439,6 @@
  "Use the same pair of teleport planets 5 times in a row": "Benutze dasselbe Paar Teleportplaneten 5-mal hintereinander",
  "VIOLET": "VIOLETT",
  "VOID MINE!": "LEERENMINE!",
- "VORTEX CAPTURE!  +6% FUEL": "VOM WIRBEL GEFANGEN!  +6% TREIBSTOFF",
  "Victory Lap": "Ehrenrunde",
  "Void Crosser": "Leerenkreuzer",
  "WAITING FOR THE HOST TO START…": "WARTE AUF DEN START DURCH DEN GASTGEBER…",
@@ -554,5 +548,6 @@
  "SOUNDS": "KLÄNGE",
  "ATMOSPHERE": "ATMOSPHÄRE",
  "COPY LINK": "LINK KOPIEREN",
- "LINK COPIED": "LINK KOPIERT"
+ "LINK COPIED": "LINK KOPIERT",
+ "YOUR UNIVERSE WILL BE REPLACED": "DEIN UNIVERSUM WIRD ERSETZT"
 }

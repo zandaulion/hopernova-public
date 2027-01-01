@@ -68,7 +68,7 @@ func _process(_d: float) -> bool:
 		check(a.value("s_mines") == 2, "2 mines in one loop")
 		gm._progression.hull = 5.0
 		for r in 5: gm._progression.carry_relic(r)
-		gm._bank_and_repair(0)
+		gm._bank_and_repair(0, Vector3.ZERO)
 		check(a.is_complete("s_low_hull"), "banked with 5 hull: By a Thread")
 		check(a.steps_done("s_relic_haul") == 2 and a.value("s_relics") == 5, "5 relics in one go")
 		gm._progression.carry_relic(7)

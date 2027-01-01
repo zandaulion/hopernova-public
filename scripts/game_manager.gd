@@ -204,6 +204,7 @@ func _ready() -> void:
 		_hud.update_hull(_progression.hull, _progression.get_max_hull())
 	)
 
+	_progression.relics_banked.connect(_hud.bank_relics)
 	_hud.continue_pressed.connect(_start_continue)
 	_hud.new_universe_pressed.connect(_start_new_universe)
 	_hud.jet_held_changed.connect(func(held: bool) -> void: _ink_manager.set_jet_button_held(held))
@@ -375,6 +376,7 @@ func _resting_on(effect: int) -> bool:
 func _update_planet_effects(delta: float) -> void:
 	if _resting_on(PlanetEffects.Effect.CHARGE) and _ink_manager.current_fuel < _ink_manager.max_fuel:
 		_ink_manager.add_fuel(PlanetEffects.CHARGE_RATE * delta)
+		_hud.bar_filling(false)
 	var mag := PlanetEffects.MAGNET_RADIUS if _resting_on(PlanetEffects.Effect.MAGNET) else 0.0
 	StarOrb.magnet_radius = mag
 	StarRelic.magnet_radius = mag
@@ -575,7 +577,8 @@ func _update_hull_environment(delta: float, in_void: bool, void_depth: float) ->
 		rate = -AWAKENED_REPAIR
 	if rate > 0.0:
 		_damage_hull(rate * delta, "")
-	elif rate < 0.0:
+	elif rate < 0.0 and _progression.hull < _progression.get_max_hull():
+		_hud.bar_filling(true)
 		_progression.hull = minf(_progression.get_max_hull(), _progression.hull - rate * delta)
 	_hud.update_hull(_progression.hull, _progression.get_max_hull())
 
@@ -606,6 +609,7 @@ func _suit_breach() -> void:
 	for rid in lost:
 		_universe.restore_relic(rid)
 	hull_breached.emit(lost)
+	_hud.lose_relics(lost.size())
 	var safe_cid := _progression.safe_cluster_id
 	if safe_cid < 0 or safe_cid >= _universe.clusters.size() or not bool(_universe.clusters[safe_cid]["awakened"]):
 		safe_cid = 0
@@ -628,14 +632,13 @@ func _suit_breach() -> void:
 	_save_now()
 
 
-func _bank_and_repair(cid: int) -> void:
+func _bank_and_repair(cid: int, beacon_pos: Vector3) -> void:
 	## Touching (or awakening) a beacon banks carried relics, repairs the suit and makes
 	## this cluster the breach respawn point.
 	_progression.safe_cluster_id = cid
 	var was_damaged := _progression.hull < _progression.get_max_hull() - 1.0
 	var banked := _progression.bank_carried_relics() # before the repair: how low the hull was counts
-	_progression.hull = _progression.get_max_hull()
-	_hud.update_hull(_progression.hull, _progression.get_max_hull())
+	_repair_hull(beacon_pos)
 	if banked > 0:
 		_audio_manager.play_sfx("bank")
 		_hud.show_callout(I18n.t("✦ RELICS BANKED: %d  •  HULL REPAIRED") % banked, Color(1.0, 0.56, 0.92))
@@ -643,10 +646,18 @@ func _bank_and_repair(cid: int) -> void:
 		_hud.show_callout(I18n.t("BEACON  •  HULL REPAIRED"), Color(0.55, 0.94, 1.0))
 
 
-func _on_beacon_touched(cid: int, _world_pos: Vector3) -> void:
+func _repair_hull(from: Vector3) -> void:
+	var gained := _progression.get_max_hull() - _progression.hull
+	_progression.hull = _progression.get_max_hull()
+	_hud.update_hull(_progression.hull, _progression.get_max_hull())
+	if gained >= 1.0:
+		_hud.collect_hull(from, gained)
+
+
+func _on_beacon_touched(cid: int, world_pos: Vector3) -> void:
 	if state != GameState.PLAYING:
 		return
-	_bank_and_repair(cid)
+	_bank_and_repair(cid, world_pos)
 	_save_now()
 
 
@@ -822,11 +833,10 @@ func _update_waypoint(in_void: bool) -> void:
 func _on_beacon_awakened(cid: int, cname: String, total_awakened: int, world_pos: Vector3) -> void:
 	if state != GameState.PLAYING:
 		return
-	_ink_manager.set_fuel_exact(_ink_manager.max_fuel)
+	_collect_fuel(_ink_manager.max_fuel, world_pos, Color(1.0, 0.86, 0.36), 10)
 	var banked := _progression.bank_carried_relics()
 	_progression.safe_cluster_id = cid
-	_progression.hull = _progression.get_max_hull()
-	_hud.update_hull(_progression.hull, _progression.get_max_hull())
+	_repair_hull(world_pos)
 	_fx_manager.spawn_shockwave(world_pos, Color(1.0, 0.86, 0.36), 6.5, 0.65)
 	_fx_manager.spawn_stardust_burst(world_pos, Color(1.0, 0.92, 0.48), 36, 9.5)
 	_audio_manager.play_sfx("beacon")
@@ -890,6 +900,7 @@ func _on_cluster_captured(cid: int, cname: String, owner: int) -> void:
 	_fx_manager.spawn_stardust_burst(_astronaut.global_position, col, 60, 12.0)
 	_audio_manager.play_sfx("cluster" if _universe.captured_cluster_count < _universe.clusters.size() else "win")
 	_camera_rig.add_shake(0.5)
+	_hud.collect_relic(_astronaut.global_position, false)
 	_progression.add_relic(1)
 	var total := _universe.clusters.size()
 	if _universe.captured_cluster_count >= total:
@@ -925,9 +936,10 @@ func _play_capture_fx(cid: int, owner: int) -> void:
 func _on_relic_collected(rid: int, world_pos: Vector3) -> void:
 	if state != GameState.PLAYING:
 		return
+	_hud.collect_relic(world_pos, true)
 	_progression.carry_relic(rid)
 	_fx_manager.spawn_shockwave(world_pos, Color(1.0, 0.42, 0.88), 4.0, 0.45)
-	_fx_manager.spawn_stardust_burst(world_pos, Color(1.0, 0.56, 0.92), 28, 7.8)
+	_fx_manager.spawn_stardust_burst(world_pos, Color(1.0, 0.56, 0.92), 10, 5.0)
 	_audio_manager.play_sfx("relic")
 	_hud.show_callout(I18n.t("✦ STAR RELIC! BANK IT AT AN AWAKENED BEACON (%d CARRIED)") % _progression.carried_relics.size(), Color(1.0, 0.56, 0.92))
 	_save_now()
@@ -937,19 +949,18 @@ func _on_slingshot_boosted(world_pos: Vector3, boost_vel: Vector3) -> void:
 	if state != GameState.PLAYING:
 		return
 	_astronaut.apply_slingshot_boost(boost_vel)
-	_ink_manager.add_fuel(4.0)
+	_collect_fuel(4.0, world_pos, Color(0.4, 0.96, 1.0), 3)
 	_fx_manager.spawn_shockwave(world_pos, Color(0.4, 0.96, 1.0), 3.6, 0.38)
 	_audio_manager.play_sfx("sling")
 	_camera_rig.add_shake(0.22)
-	_hud.show_callout(I18n.t("SLINGSHOT RING!  +4% FUEL"), Color(0.4, 0.96, 1.0))
 
 
 func _on_comet_harvested(world_pos: Vector3) -> void:
 	if state != GameState.PLAYING:
 		return
-	_ink_manager.add_fuel(25.0)
+	_collect_fuel(25.0, world_pos, Color(1.0, 0.76, 0.24), 10)
 	_fx_manager.spawn_shockwave(world_pos, Color(1.0, 0.86, 0.36), 4.2, 0.42)
-	_fx_manager.spawn_stardust_burst(world_pos, Color(1.0, 0.9, 0.42), 28, 8.0)
+	_fx_manager.spawn_stardust_burst(world_pos, Color(1.0, 0.9, 0.42), 10, 5.0)
 	_audio_manager.play_sfx("comet")
 	_hud.show_callout(I18n.t("☄ GOLDEN COMET HARVESTED!  +25% FUEL"), Color(1.0, 0.9, 0.42))
 
@@ -957,7 +968,7 @@ func _on_comet_harvested(world_pos: Vector3) -> void:
 func _on_aegis_absorbed(world_pos: Vector3) -> void:
 	if state != GameState.PLAYING:
 		return
-	_ink_manager.add_fuel(5.0)
+	_collect_fuel(5.0, world_pos, Color(0.38, 0.98, 1.0), 3)
 	_fx_manager.spawn_shockwave(world_pos, Color(0.32, 0.96, 1.0), 3.8, 0.4)
 	_audio_manager.play_sfx("absorb")
 	_hud.show_callout(I18n.t("🛡 AEGIS SHIELD ABSORBED THE HIT!"), Color(0.38, 0.98, 1.0))
@@ -975,7 +986,7 @@ func _on_universe_wrapped(shift: Vector3, new_pos: Vector3) -> void:
 func _on_cluster_discovered(_cid: int, cname: String, total_disc: int) -> void:
 	if state != GameState.PLAYING:
 		return
-	_ink_manager.add_fuel(10.0)
+	_collect_fuel(10.0, _astronaut.global_position, Color(1.0, 0.9, 0.45), 5)
 	_audio_manager.play_sfx("discover")
 	_hud.show_callout(I18n.t("ENTERED %s  (%d/%d)  +10%% FUEL") % [cname.to_upper(), total_disc, _universe.clusters.size()], Color(1.0, 0.9, 0.45))
 
@@ -983,7 +994,7 @@ func _on_cluster_discovered(_cid: int, cname: String, total_disc: int) -> void:
 func _on_planet_discovered(_pid: int, _cid: int, _total_vis: int) -> void:
 	if state != GameState.PLAYING:
 		return
-	_ink_manager.add_fuel(1.0)
+	_collect_fuel(1.0, _astronaut.global_position, Color(1.0, 0.9, 0.45), 1)
 
 
 func _on_gravity_flipped(new_planet: Planetoid, _world_pos: Vector3) -> void:
@@ -1019,13 +1030,9 @@ func _catch_in_loop(center: Vector3, radius: float) -> bool:
 	mines_harvested.emit(caught.size())
 	for p in caught:
 		_fx_manager.spawn_shockwave(p, Color(1.0, 0.55, 0.3), 3.0, 0.4)
-		_fx_manager.spawn_stardust_burst(p, Color(1.0, 0.7, 0.35), 24, 7.0)
-	var fuel := MINE_HARVEST_FUEL * float(caught.size())
-	_ink_manager.add_fuel(fuel)
+		_fx_manager.spawn_stardust_burst(p, Color(1.0, 0.7, 0.35), 10, 5.0)
+		_collect_fuel(MINE_HARVEST_FUEL, p, Color(1.0, 0.62, 0.3), 4)
 	_audio_manager.play_sfx("harvest")
-	var what := I18n.t("MINE HARVESTED!  +%d%% FUEL") % int(fuel) if caught.size() == 1 \
-		else I18n.t("MINES HARVESTED: %d  +%d%% FUEL") % [caught.size(), int(fuel)]
-	_hud.show_callout(what, Color(1.0, 0.7, 0.35))
 	return true
 
 
@@ -1123,31 +1130,28 @@ func _on_crystal_bounced(_world_pos: Vector3) -> void:
 func _on_crimson_escaped(world_pos: Vector3) -> void:
 	if state != GameState.PLAYING:
 		return
-	_ink_manager.add_fuel(8.0)
+	_collect_fuel(8.0, world_pos, Color(1.0, 0.45, 0.32), 4)
 	_fx_manager.spawn_shockwave(world_pos, Color(1.0, 0.36, 0.26), 3.6, 0.42)
 	_audio_manager.play_sfx("harvest", 0.0, 1.12)
-	_hud.show_callout(I18n.t("CRIMSON ESCAPE!  +8% FUEL"), Color(1.0, 0.48, 0.34))
 
 
 func _on_meteor_blocked(world_pos: Vector3) -> void:
 	if state != GameState.PLAYING:
 		return
-	_ink_manager.add_fuel(5.0)
+	_collect_fuel(5.0, world_pos, Color(1.0, 0.72, 0.34), 3)
 	_fx_manager.spawn_shockwave(world_pos, Color(1.0, 0.78, 0.34), 2.8, 0.36)
-	_fx_manager.spawn_stardust_burst(world_pos, Color(1.0, 0.56, 0.28), 24, 8.0)
+	_fx_manager.spawn_stardust_burst(world_pos, Color(1.0, 0.56, 0.28), 12, 6.0)
 	_audio_manager.play_sfx("absorb", 0.0, 1.1, world_pos)
 	_camera_rig.add_shake(0.26)
-	_hud.show_callout(I18n.t("METEOR SHATTERED!  +5% FUEL"), Color(1.0, 0.82, 0.36))
 
 
 func _on_meteor_vortexed(world_pos: Vector3) -> void:
 	if state != GameState.PLAYING:
 		return
-	_ink_manager.add_fuel(6.0)
+	_collect_fuel(6.0, world_pos, Color(0.45, 0.68, 1.0), 3)
 	_fx_manager.spawn_shockwave(world_pos, Color(0.28, 0.54, 1.0), 3.2, 0.4)
-	_fx_manager.spawn_stardust_burst(world_pos, Color(0.42, 0.66, 1.0), 26, 7.5)
+	_fx_manager.spawn_stardust_burst(world_pos, Color(0.42, 0.66, 1.0), 12, 6.0)
 	_audio_manager.play_sfx("harvest", 0.0, 0.94, world_pos)
-	_hud.show_callout(I18n.t("VORTEX CAPTURE!  +6% FUEL"), Color(0.45, 0.68, 1.0))
 
 
 func _on_hazard_hit_player(world_pos: Vector3, impulse: Vector3, label: String) -> void:
@@ -1174,11 +1178,18 @@ func _on_hazard_hit_player(world_pos: Vector3, impulse: Vector3, label: String) 
 	_hud.show_callout(I18n.t(label), Color(1.0, 0.35, 0.5))
 
 
+## Fuel found in the world: it counts at once, and lights show where it goes.
+func _collect_fuel(amount: float, world_pos: Vector3, color: Color, lights: int) -> void:
+	var before := _ink_manager.current_fuel
+	_ink_manager.add_fuel(amount)
+	_hud.collect_fuel(world_pos, _ink_manager.current_fuel - before, color, lights)
+
+
 func _on_orb_collected(world_pos: Vector3) -> void:
 	if state != GameState.PLAYING:
 		return
-	_ink_manager.add_fuel(4.0)
-	_fx_manager.spawn_stardust_burst(world_pos, Color(1.0, 0.9, 0.42), 16, 5.5)
+	_collect_fuel(4.0, world_pos, Color(1.0, 0.86, 0.36), 2)
+	_fx_manager.spawn_stardust_burst(world_pos, Color(1.0, 0.9, 0.42), 6, 3.5)
 	_audio_manager.play_sfx("orb")
 
 

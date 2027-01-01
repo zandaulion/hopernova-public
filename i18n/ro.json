@@ -71,7 +71,6 @@
  "COULDN'T GET BACK INTO THE GAME": "NU M-AM PUTUT ÎNTOARCE ÎN JOC",
  "CRAB": "CRAB",
  "CRESCENT": "SECERĂ",
- "CRIMSON ESCAPE!  +8% FUEL": "SCĂPARE DIN STEAUA ROȘIE!  +8% COMBUSTIBIL",
  "CYAN": "TURCOAZ",
  "Capture 5 clusters in a row with no breach and no emergency warp": "Cucerește 5 roiuri la rând fără carenă spartă și fără salt de urgență",
  "Capture a Bloom cluster": "Cucerește un roi în formă de floare",
@@ -232,10 +231,7 @@
  "ME": "EU",
  "MEDIUM": "MEDIU",
  "METEOR HIT!": "LOVIT DE METEORIT!",
- "METEOR SHATTERED!  +5% FUEL": "METEORIT SPULBERAT!  +5% COMBUSTIBIL",
  "MICRO": "MICRO",
- "MINE HARVESTED!  +%d%% FUEL": "MINĂ CULEASĂ!  +%d%% COMBUSTIBIL",
- "MINES HARVESTED: %d  +%d%% FUEL": "MINE CULESE: %d  +%d%% COMBUSTIBIL",
  "MOST CLUSTERS": "CELE MAI MULTE ROIURI",
  "MOST PLANETS": "CELE MAI MULTE PLANETE",
  "Marathon": "Maraton",
@@ -359,7 +355,6 @@
  "SHIP UPGRADES": "ÎMBUNĂTĂȚIRI NAVĂ",
  "SHUTTLE": "NAVETĂ",
  "SLED": "SANIE",
- "SLINGSHOT RING!  +4% FUEL": "INEL DE PRAȘTIE!  +4% COMBUSTIBIL",
  "SLIPSTREAM: %s": "ASPIRAȚIE: %s",
  "SMALL": "MIC",
  "SOLO": "SOLO",
@@ -444,7 +439,6 @@
  "Use the same pair of teleport planets 5 times in a row": "Folosește aceeași pereche de planete portal de 5 ori la rând",
  "VIOLET": "VIOLET",
  "VOID MINE!": "MINĂ DIN VID!",
- "VORTEX CAPTURE!  +6% FUEL": "PRINS DE VÂRTEJ!  +6% COMBUSTIBIL",
  "Victory Lap": "Turul de onoare",
  "Void Crosser": "Călător prin vid",
  "WAITING FOR THE HOST TO START…": "SE AȘTEAPTĂ CA GAZDA SĂ PORNEASCĂ…",
@@ -554,5 +548,6 @@
  "SOUNDS": "SUNETE",
  "ATMOSPHERE": "ATMOSFERĂ",
  "COPY LINK": "COPIAZĂ LINKUL",
- "LINK COPIED": "LINK COPIAT"
+ "LINK COPIED": "LINK COPIAT",
+ "YOUR UNIVERSE WILL BE REPLACED": "UNIVERSUL TĂU VA FI ÎNLOCUIT"
 }
