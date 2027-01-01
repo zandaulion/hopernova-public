@@ -58,7 +58,7 @@ func _process(_delta: float) -> bool:
 			var mid: Vector2 = mm._inner().get_center()
 			check(mm._to_map(a.global_position).distance_to(mid) < 1.0, "the full map opens centred on the ship")
 			# Drag 120 px left: what was 120 px right of centre is now in the middle.
-			var k: float = mm._px_per_m()
+			var k: float = mm.px_per_m()
 			var c0: Vector3 = mm._view_centre
 			touch(mm, mid, true)
 			for i in range(1, 7):

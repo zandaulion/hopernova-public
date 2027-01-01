@@ -45,6 +45,12 @@ func reanchor_position(new_base: Vector3) -> void:
 	position = Vector3(_base_pos.x, _base_pos.y + sin(_phase) * 0.22, 0.0) + _pull
 
 
+## One that was collected before grows back instead of popping up.
+func grow_in() -> void:
+	_visual.scale *= 0.05
+	create_tween().tween_property(_visual, "scale", _visual.scale * 20.0, 0.8).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+
 func get_base_pos() -> Vector3:
 	return _base_pos
 
@@ -58,7 +64,7 @@ func _process(delta: float) -> void:
 		_visual.rotation.x = sin(_phase * 0.7) * 0.35
 
 	# Gentle magnetic pull toward nearby astronaut for crisp arcade feel
-	if _magnet_target and is_instance_valid(_magnet_target):
+	if _magnet_target and is_instance_valid(_magnet_target) and _magnet_target.get("is_broken") != true:
 		var target_pos := Vector3(_magnet_target.global_position.x, _magnet_target.global_position.y, 0.0)
 		var dist := global_position.distance_to(target_pos)
 		if dist < maxf(2.8, magnet_radius):

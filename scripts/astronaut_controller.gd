@@ -37,6 +37,8 @@ signal slipstream_started(rival_slot: int)
 @export var hop_speed: float = 11.6
 
 var is_active: bool = false
+## The hull broke and the ship is not back yet: nothing is pulled to it.
+var is_broken: bool = false
 var current_gravity_dir: Vector3 = Vector3.DOWN
 var current_up: Vector3 = Vector3.UP
 var active_planet: Planetoid = null
@@ -162,6 +164,7 @@ var _slip_strength: float = 0.0
 var _slip_time: float = 0.0
 var _slip_slot: int = -1
 var _shield_bubble: MeshInstance3D
+var _safe_bubble: float = 0.0         # seconds the bubble shows that nothing harms the hull yet
 var _tether_toast_cooldown: float = 0.0
 var _void_stranded_timer: float = 0.0
 var _is_stranded: bool = false
@@ -209,6 +212,10 @@ func sync_upgrade_stats() -> void:
 
 func reset_to_start() -> void:
 	is_active = false
+	is_broken = false
+	visible = true
+	collision_layer = 1
+	_safe_bubble = 0.0
 	var start_pos := _universe.spawn_world_pos if _universe else Vector3(430.0, 430.0, 0.0)
 	position = Vector3(start_pos.x, start_pos.y, 0.0)
 	reset_physics_interpolation()
@@ -304,6 +311,45 @@ func warp_rescue_to(safe_pos: Vector3) -> void:
 	if _fx_manager and _fx_manager.has_method("spawn_shockwave"):
 		_fx_manager.spawn_shockwave(position, Color(0.45, 0.96, 1.0), 4.0, 0.45)
 	warped.emit()
+
+
+## The hull broke: the ship takes no part in anything until come_back(). It is still drawn;
+## whoever shows it breaking hides it.
+func break_apart() -> void:
+	is_active = false
+	is_broken = true
+	collision_layer = 0 # no orb, relic or beacon feels it
+	velocity = Vector3.ZERO
+	if active_planet and is_instance_valid(active_planet):
+		active_planet.set_gravity_active(false)
+	active_planet = null # or the camera would look back to it after the return
+	_grounded_on_planet = false
+	_leave_channel()
+	_held_well = null
+	_in_jet_stream = false
+	_jet_warp_timer = 0.0
+	_effect_shield = 0.0
+	_slip_time = 0.0
+	_slip_slot = -1
+	_hop_buffer = 0.0
+	_sticky_taps = 0
+	_void_stranded_timer = 0.0
+	_set_stranded(false)
+	if _hop_marker:
+		_hop_marker.visible = false
+	if _shield_bubble:
+		_shield_bubble.visible = false
+	if _jet_particles:
+		_jet_particles.emitting = false
+
+
+## Whole again, where it is now. safe_s: how long the bubble shows.
+func come_back(safe_s: float) -> void:
+	is_broken = false
+	visible = true
+	collision_layer = 1
+	_safe_bubble = safe_s
+	start_run()
 
 
 func start_run() -> void:
@@ -667,9 +713,12 @@ func _physics_process(delta: float) -> void:
 		_teleport_cooldown = maxf(0.0, _teleport_cooldown - delta)
 	if _effect_shield > 0.0:
 		_effect_shield = maxf(0.0, _effect_shield - delta)
+	if _safe_bubble > 0.0:
+		_safe_bubble = maxf(0.0, _safe_bubble - delta)
 	if _shield_bubble:
-		# Blinks through its last two seconds.
-		_shield_bubble.visible = _effect_shield > 0.0 and (_effect_shield > 2.0 or fmod(_effect_shield, 0.3) > 0.12)
+		# Blinks through its last two seconds (the last one after a hull break).
+		_shield_bubble.visible = (_effect_shield > 0.0 and (_effect_shield > 2.0 or fmod(_effect_shield, 0.3) > 0.12)) \
+			or (_safe_bubble > 0.0 and (_safe_bubble > 1.0 or fmod(_safe_bubble, 0.3) > 0.12))
 	if _tether_toast_cooldown > 0.0:
 		_tether_toast_cooldown = maxf(0.0, _tether_toast_cooldown - delta)
 	if _jet_warp_timer > 0.0:
@@ -844,7 +893,7 @@ func _update_stranded_check(delta: float) -> void:
 	if _universe == null or _ink_manager == null:
 		return
 	var in_zone := _universe.is_in_cluster_ramp_zone(global_position)
-	if in_zone or _jet_warp_timer > 0.0 or _ink_manager.current_fuel >= _ink_manager.jet_min_fuel_to_start:
+	if in_zone or _jet_warp_timer > 0.0 or _ink_manager.current_fuel >= _ink_manager.jet_cost:
 		_void_stranded_timer = 0.0
 		_set_stranded(false)
 	else:

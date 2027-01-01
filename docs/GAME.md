@@ -36,6 +36,12 @@ The rules in detail, with the names the code uses. For the short version, see th
 - **Jet:** tap **⚡ JET**, then swipe the way you want to go (or hold it and swipe). The
   fuel-burning jet stream always starts at your ship, wherever on the screen the swipe is,
   and carries you across the deep void to another cluster. It is the only ink that costs fuel.
+  - **Cost:** one jet takes 50 fuel, half of the first tank, however long the swipe (less with
+    the Jet Thruster, down to 22). The fuel bar is marked into jumps. A new game or match
+    starts with an empty tank.
+  - **Refuelling:** half of a cluster's orbs fill an empty first tank. An orb gives 2 to 5,
+    so clusters with very few orbs give less in all and rich ones more. A collected orb grows
+    back after 5 minutes (time away from the game counts).
   When the jet is the way on (your cluster is captured, or you are out at its edge) the
   button wakes: it throbs with a GO! badge (NEED FUEL when it is too low), and a dotted
   arrow points from the ship to the nearest cluster not yet yours. Until the first jet
@@ -301,12 +307,27 @@ ship does not have to land on the line:
     irradiates you more the further you drift from any cluster, and heavy crimson planets
     heat the hull while you sit on them.
   - **Repair:** the hull repairs slowly inside awakened clusters.
-- **Breach:** if the hull runs out, you respawn at your last safe beacon. Any relics you were
-  carrying drop back where you found them.
+  - **Warnings:** below half, cracks creep in at the edges of the screen. Below 30% a soft red
+    glow beats there like a heart, faster the less hull is left, and a green arrow points to
+    the nearest beacon that can mend it. While something wears the hull away, red light runs
+    out of its bar.
+- **Breach:** if the hull runs out, the ship bursts into pieces, its light flies to your last
+  safe beacon and it comes together again there. Any relics you were carrying drop back where
+  you found them.
+  - **What it says:** what broke the hull, how many relics were lost, and where you are now.
+    If the trip is over 130 m, the map opens and draws it, then zooms in on the beacon until
+    it becomes the world around it. The map always marks the place
+    you would come back to with a small house.
+  - **Time:** two and a half seconds (0.7 more for a trip drawn on the map), in which the ship takes no part. Solo, the world slows
+    while the ship breaks and a tap skips ahead. In a match neither happens: the wait is part
+    of the penalty.
+  - **After it:** a bubble shows the three seconds in which nothing harms the hull.
+- **Relics** glow pink, with a slowly turning star of light and a ring that spreads from them
+  every few seconds, so they show from a screen away.
 - **Relics are carried until banked:**
   - **Banking:** awaken a beacon, or touch one that is already awake, to bank the relics
     you are carrying. That also repairs your hull and sets your respawn point. Awakening
-    a beacon also refills your fuel.
+    a beacon also fills half of your fuel tank.
   - **Spending:** banked relics buy upgrades (Fuel Tank, Jet Thruster, Starlight Brush and
     Aegis Shield, levels 0–5).
 - **Warping:** you can only warp between awakened clusters from inside an awakened cluster,

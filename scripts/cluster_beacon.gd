@@ -4,7 +4,7 @@ extends Area3D
 ## Hero Landmark inside every planet cluster!
 ## Touching it (or circling a Blue Singularity around it!) awakens the cluster:
 ## ignites its starlight spire, draws a Constellation Line on the Star Map,
-## refills Jet Fuel to 100%, and permanently unlocks a Warp Waypoint!
+## fills half the fuel tank, and permanently unlocks a Warp Waypoint!
 
 signal awakened(cluster_id: int, world_pos: Vector3)
 ## Emitted whenever the astronaut touches an already-awakened beacon (bank relics, repair suit).

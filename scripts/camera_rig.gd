@@ -37,6 +37,10 @@ var _zoom_z: float = 18.6
 var _user_zoom_z: float = 18.6
 var _speed_widen: float = 0.0
 var _was_far: bool = false
+## Held: something else says where the camera looks and from how far (the hull break).
+var _held := false
+var _held_at := Vector2.ZERO
+var _held_z := 18.6
 
 
 func _ready() -> void:
@@ -71,6 +75,11 @@ func vertical_fov() -> float:
 		return _camera.fov
 	var vp := get_viewport().get_visible_rect().size
 	return rad_to_deg(2.0 * atan(tan(deg_to_rad(_camera.fov) * 0.5) * vp.y / maxf(vp.x, 1.0)))
+
+
+## Pixels a metre takes on the screen, seen from this height.
+func px_per_m(z: float) -> float:
+	return get_viewport().get_visible_rect().size.y / (2.0 * z * tan(deg_to_rad(vertical_fov()) * 0.5))
 
 
 func get_camera() -> Camera3D:
@@ -109,8 +118,24 @@ func snap_to_target() -> void:
 	_emit_zoom_state(true)
 
 
+## Call it every frame; release() gives the camera back to the ship, from where it is.
+func hold(at: Vector2, z: float) -> void:
+	_held = true
+	_held_at = at
+	_held_z = z
+
+
+func release() -> void:
+	_held = false
+
+
+func get_focus() -> Vector2:
+	return _focus_pos
+
+
 func shift_for_wrap(shift: Vector3) -> void:
 	global_position += shift
+	_held_at += Vector2(shift.x, shift.y)
 	_focus_pos += Vector2(shift.x, shift.y)
 
 
@@ -174,7 +199,14 @@ func _process(delta: float) -> void:
 	if _target == null or not is_instance_valid(_target):
 		return
 
-	_update_comfort_follow(delta)
+	if _held:
+		_focus_pos = _held_at
+		_zoom_z = _held_z
+		_smooth_lead = Vector2.ZERO
+		_speed_widen = 0.0
+		global_position = Vector3(_focus_pos.x, _focus_pos.y, _zoom_z)
+	else:
+		_update_comfort_follow(delta)
 	_target.set_view_scale(get_zoom_scale())
 
 	# Impact shake only: no continuous horizon roll, so orbiting planets never feels dizzying

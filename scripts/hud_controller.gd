@@ -50,11 +50,24 @@ var _callout_label: Label
 var _fuel_bar: ProgressBar
 var _fuel_bar_fill: StyleBoxFlat
 var _fuel_title_label: Label
+var _fuel_marks: Control # one line per jump the tank holds
+var _jet_cost := 50.0
 var _hull_bar: ProgressBar
 var _hull_bar_fill: StyleBoxFlat
 var _hull_label: Label
 var _last_hull_text: String = ""
 var _last_hull := 100.0
+## The hull is broken and the ship not back yet: the bar shows 0, whatever it will come back with.
+var hull_gone := false
+var hull_break: HullBreak # the break, the trip back and the return, drawn over the world
+var _danger: DangerGlass
+## The map during a long trip back: where it was and its scale before (the corner) and when open.
+var _trip_corner := Rect2()
+var _trip_panel := Rect2()
+var _trip_corner_px := 1.0
+var _trip_px := 1.0
+var _trip_ship := Vector3.ZERO
+var _trip_home := Vector3.ZERO
 var _compass_label: Label
 var _capture_label: Label
 
@@ -186,6 +199,7 @@ func show_title_screen(has_save: bool, captured_count: int, total_clusters: int)
 	how_to.close()
 	_pause_overlay.visible = false
 	_gameplay_hud.visible = false
+	_danger.clear()
 	_upgrade_overlay.visible = false
 	_set_map_expanded(false)
 	_continue_card.visible = has_save
@@ -232,6 +246,7 @@ func show_gameplay_hud() -> void:
 	_upgrade_overlay.visible = false
 	_gameplay_hud.visible = true
 	_lights.clear()
+	_danger.clear()
 	_callout_label.modulate.a = 0.0
 	_offscreen_btn.visible = false
 	_rescue_btn.visible = false
@@ -369,11 +384,30 @@ func update_progression(prog: ProgressionManager) -> void:
 				_style_pill_button(btn, Color(0.45, 0.57, 0.64, 0.55), Color(0.07, 0.13, 0.16, 0.75), 1)
 
 
+## What a jump costs now: the fuel bar is marked into jumps.
+func set_jet_cost(cost: float) -> void:
+	if not is_equal_approx(cost, _jet_cost):
+		_jet_cost = cost
+		_fuel_marks.queue_redraw()
+
+
+func _draw_fuel_marks() -> void:
+	var w := _fuel_marks.size.x
+	for i in range(1, int(ceilf(_fuel_bar.max_value / _jet_cost))):
+		var x := w * i * _jet_cost / _fuel_bar.max_value
+		if _fuel_marks.is_layout_rtl():
+			x = w - x
+		_fuel_marks.draw_line(Vector2(x, 0), Vector2(x, _fuel_marks.size.y), Color(0.01, 0.04, 0.07, 0.95), 4.0)
+		_fuel_marks.draw_line(Vector2(x, 0), Vector2(x, _fuel_marks.size.y), Color(1, 1, 1, 0.9), 1.5)
+
+
 func update_fuel(current: float, maximum: float, jet_active_or_armed: bool) -> void:
 	_last_fuel = [current, maximum, jet_active_or_armed]
 	var pct := int(roundf((current / maxf(maximum, 1.0)) * 100.0))
 	if _fuel_bar:
-		_fuel_bar.max_value = maximum
+		if _fuel_bar.max_value != maximum:
+			_fuel_bar.max_value = maximum
+			_fuel_marks.queue_redraw()
 		_show_fuel()
 	if _fuel_title_label:
 		if jet_active_or_armed:
@@ -381,7 +415,7 @@ func update_fuel(current: float, maximum: float, jet_active_or_armed: bool) -> v
 		else:
 			_fuel_title_label.text = I18n.t("JET FUEL  %d/%d   •   PATHS & LOOPS ARE FREE") % [int(current), int(maximum)]
 	if _fuel_bar_fill:
-		if pct < 18:
+		if current < _jet_cost: # not enough for a jump
 			_fuel_bar_fill.bg_color = Color(1.0, 0.36, 0.32, 0.95)
 		elif jet_active_or_armed:
 			_fuel_bar_fill.bg_color = Color(0.42, 1.0, 1.0, 0.98)
@@ -394,7 +428,7 @@ func update_fuel(current: float, maximum: float, jet_active_or_armed: bool) -> v
 			_jet_btn.text = "%s %d%%" % ["»" if jet_active_or_armed else "⚡", pct]
 		else:
 			_jet_btn.text = I18n.t("%s\nFUEL %d%%") % [lbl, pct]
-		if current < 5.0:
+		if current < _jet_cost:
 			_style_tool_button(_jet_btn, Color(0.55, 0.38, 0.42), false)
 		else:
 			# Awake (the jet is the way on) it is drawn as selected, so it stands out.
@@ -427,6 +461,81 @@ func bar_filling(hull: bool) -> void:
 	_lights.shimmer(hull)
 
 
+## The void or a hot planet wears the hull away: called every frame.
+func hull_draining() -> void:
+	_lights.drain()
+
+
+## The ship is not there to guide anywhere for a moment.
+func hide_guides() -> void:
+	_beacon_pointer.visible = false
+	_waypoint_pointer.visible = false
+	_offscreen_btn.visible = false
+	_rescue_btn.visible = false
+	_compass_label.visible = false
+	set_hop_hint_visible(false)
+	set_jet_state(false, false, false, false, Vector2.ZERO, Vector2.ZERO)
+
+
+## Where a broken hull takes the ship back to, for the house on the map.
+func set_map_home(pos: Vector3) -> void:
+	_minimap.home_pos = pos
+
+
+## The trip back is too long to fly past: the map opens and draws it.
+## Returns how many pixels a metre takes on it.
+func show_trip(from: Vector3, way: Vector3) -> float:
+	_trip_corner = _minimap.get_global_rect()
+	_trip_corner_px = _minimap.px_per_m()
+	_trip_ship = from
+	_trip_home = from + way
+	_set_map_expanded(true)
+	_map_title_label.visible = false
+	_map_backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE # a tap skips instead of closing
+	_minimap.start_trip(from, way)
+	_trip_panel = _minimap.get_global_rect()
+	_trip_px = _minimap.px_per_m()
+	return _trip_px
+
+
+## t: along the line. open: the map growing out of its corner. dive: zooming in on the beacon,
+## until at `ratio` times its size it is drawn exactly as the world behind it, and melts away.
+## beacon: where the world shows that beacon on the screen.
+func move_trip(t: float, open: float, dive: float, ratio: float, beacon: Vector2) -> void:
+	if not _minimap.is_on_trip():
+		return
+	_minimap.move_trip(t)
+	var middle := _trip_ship.lerp(_trip_home, 0.5)
+	_map_backdrop.color.a = 0.96 * open * (1.0 - smoothstep(0.45, 0.8, dive))
+	_minimap.modulate.a = 1.0 - smoothstep(0.6, 0.88, dive)
+	if dive <= 0.0:
+		var rect := Rect2(_trip_corner.position.lerp(_trip_panel.position, open), _trip_corner.size.lerp(_trip_panel.size, open))
+		_minimap.place_trip(rect, lerpf(_trip_corner_px, _trip_px, open), _trip_ship.lerp(middle, open), rect.get_center(), 0.0)
+		return
+	var px := _trip_px * pow(ratio, dive)
+	var screen := get_viewport().get_visible_rect().size
+	var way := (_trip_home - middle) * _trip_px
+	var from := _trip_panel.get_center() + Vector2(way.x, -way.y) # where the map showed the beacon
+	var k := smoothstep(0.0, 0.6, dive)
+	# As big as the universe is at this zoom, up to the whole screen.
+	var side := _trip_panel.size.x * px / _trip_px
+	var half := Vector2(minf(side, screen.x), minf(side, screen.y)) * 0.5
+	var centre := _trip_panel.get_center().lerp(screen * 0.5, k)
+	_minimap.place_trip(Rect2(centre - half, half * 2.0), px, _trip_home, from.lerp(beacon, k), dive)
+
+
+func end_trip() -> void:
+	if _minimap.is_on_trip(): # the small map comes back softly
+		_minimap.modulate.a = 0.0
+		var tw := create_tween()
+		tw.set_ignore_time_scale(true)
+		tw.tween_property(_minimap, "modulate:a", 1.0, 0.35)
+	_map_backdrop.color.a = 0.88
+	_map_backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
+	_minimap.end_trip()
+	_set_map_expanded(false)
+
+
 ## A relic flies to its counter; carried: not banked yet.
 func collect_relic(world_pos: Vector3, carried: bool) -> void:
 	_lights.relic(_on_screen(world_pos), carried)
@@ -438,6 +547,10 @@ func bank_relics(count: int) -> void:
 
 func lose_relics(count: int) -> void:
 	_lights.lose(count)
+
+
+func screen_of(world_pos: Vector3) -> Vector2:
+	return _on_screen(world_pos)
 
 
 func _on_screen(world_pos: Vector3) -> Vector2:
@@ -480,9 +593,12 @@ func update_hull(current: float, maximum: float) -> void:
 	if _hull_bar == null:
 		return
 	_hull_bar.max_value = maximum
+	if hull_gone:
+		current = 0.0
 	_last_hull = current
 	_show_hull()
 	var ratio := current / maxf(maximum, 1.0)
+	_danger.set_hull(1.0 if hull_gone else ratio) # broken: the glass clears
 	if ratio < 0.3:
 		_hull_bar_fill.bg_color = Color(1.0, 0.32, 0.3, 0.98)
 	elif ratio < 0.6:
@@ -638,21 +754,25 @@ func update_offscreen_astronaut(cam: Camera3D, astronaut_pos: Vector3) -> void:
 	_offscreen_btn.visible = true
 
 
-## urgent: the planets are already enough, only the beacon is missing.
-func update_beacon_pointer(cam: Camera3D, beacon_pos: Vector3, dist_m: float, show: bool, urgent: bool, delta: float) -> void:
+## urgent: the planets are already enough, only the beacon is missing. repair: the hull is low
+## and that beacon mends it.
+func update_beacon_pointer(cam: Camera3D, beacon_pos: Vector3, dist_m: float, show: bool, urgent: bool, delta: float, repair: bool = false) -> void:
 	if _beacon_pointer == null:
 		return
-	_pointer_t += delta * (5.0 if urgent else 2.5)
+	_pointer_t += delta * (7.0 if repair else (5.0 if urgent else 2.5))
 	var arrow := _edge_arrow(cam, beacon_pos, show)
 	if arrow.is_empty():
 		_beacon_pointer.visible = false
 		return
-	_beacon_pointer.text = (I18n.t("%s ★ AWAKEN THE BEACON  %dm") if urgent else I18n.t("%s ★ BEACON  %dm")) % [arrow, int(dist_m)]
-	var col := Color(1.0, 0.84, 0.36)
+	var txt := I18n.t("%s ★ AWAKEN THE BEACON  %dm") if urgent else I18n.t("%s ★ BEACON  %dm")
+	if repair:
+		txt = I18n.t("%s ★ REPAIR YOUR HULL  %dm")
+	_beacon_pointer.text = txt % [arrow, int(dist_m)]
+	var col := MinimapWidget.HOME_COL if repair else Color(1.0, 0.84, 0.36)
 	_beacon_pointer_box.border_color = col
 	_beacon_pointer.add_theme_color_override("font_color", col.lerp(Color.WHITE, 0.3))
 	_beacon_pointer.modulate.a = 0.75 + 0.25 * sin(_pointer_t)
-	var sc := 1.0 + (0.12 * (0.5 + 0.5 * sin(_pointer_t)) if urgent else 0.0)
+	var sc := 1.0 + (0.12 * (0.5 + 0.5 * sin(_pointer_t)) if urgent or repair else 0.0)
 	_place_edge_label(_beacon_pointer, cam, beacon_pos, 150.0, sc)
 
 
@@ -714,6 +834,9 @@ func _place_edge_label(lbl: Label, cam: Camera3D, pos: Vector3, inset: float, sc
 	lbl.reset_size()
 	lbl.pivot_offset = lbl.size * 0.5
 	lbl.scale = Vector2(sc, sc)
+	# A long text keeps inside the screen: its middle moves in, as little as needed.
+	var reach := lbl.size.x * 0.5 * sc + 14.0 + room
+	edge.x = clampf(edge.x, minf(reach, vp_size.x * 0.5), maxf(vp_size.x - reach, vp_size.x * 0.5))
 	lbl.position = edge - lbl.size * 0.5 - Vector2(room, 0.0) # the HUD starts at room
 	lbl.visible = true
 
@@ -728,8 +851,11 @@ func show_callout(text: String, color: Color, duration: float = 1.5) -> void:
 	_callout_timer = duration
 
 
-## A big two-line title that pops in, holds, then fades (cluster captures).
-func show_banner(title: String, subtitle: String, color: Color, hold: float = 2.2) -> void:
+## A big two-line title that pops in, holds, then fades (cluster captures). raised: higher up,
+## when the middle of the screen is what there is to see.
+func show_banner(title: String, subtitle: String, color: Color, hold: float = 2.2, raised: bool = false) -> void:
+	_banner.offset_top = -290 if raised else -170
+	_banner.offset_bottom = -150 if raised else -30
 	_banner_title.text = title
 	_banner_title.add_theme_color_override("font_color", color)
 	_banner_sub.text = subtitle
@@ -739,6 +865,7 @@ func show_banner(title: String, subtitle: String, color: Color, hold: float = 2.
 	_banner.scale = Vector2(0.35, 0.35)
 	_banner.modulate.a = 0.0
 	_banner_tween = create_tween()
+	_banner_tween.set_ignore_time_scale(true) # the world slows when a hull breaks
 	_banner_tween.set_parallel(true)
 	_banner_tween.tween_property(_banner, "scale", Vector2.ONE, 0.55).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 	_banner_tween.tween_property(_banner, "modulate:a", 1.0, 0.25)
@@ -831,6 +958,12 @@ func _build_ui() -> void:
 	var safe := SafeArea.new()
 	safe.process_mode = Node.PROCESS_MODE_ALWAYS # menus are up while the game is paused
 	add_child(safe)
+
+	# Under the texts and buttons, over the whole screen (the HUD itself keeps clear of a notch).
+	_danger = DangerGlass.new()
+	hull_break = HullBreak.new()
+	root.add_child(hull_break)
+	root.add_child(_danger)
 
 	_gameplay_hud = Control.new()
 	_gameplay_hud.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -985,6 +1118,11 @@ func _build_ui() -> void:
 	_fuel_bar_fill.bg_color = Color(0.18, 0.88, 1.0, 0.95)
 	_fuel_bar_fill.set_corner_radius_all(6)
 	_fuel_bar.add_theme_stylebox_override("fill", _fuel_bar_fill)
+	_fuel_marks = Control.new()
+	_fuel_marks.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_fuel_marks.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_fuel_marks.draw.connect(_draw_fuel_marks)
+	_fuel_bar.add_child(_fuel_marks)
 	bar_holder.add_child(_fuel_bar)
 
 	# Suit integrity (hull) bar under the fuel bar

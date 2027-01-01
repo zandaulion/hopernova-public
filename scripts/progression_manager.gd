@@ -63,6 +63,8 @@ var saved_visited_planets: Array[int] = []
 var camera_zoom: float = 0.0 # the player's chosen camera height; 0 = default. Kept across new universes.
 var saved_planet_owners: Array = [] # Array of [planet_id, owner]; only owned planets
 var saved_collected_orbs: Array[int] = []
+## Seconds between the save and now (a save from before 1.0.10 has no time: long ago).
+var saved_away_s: float = 0.0
 var saved_collected_relics: Array[int] = []
 
 ## Suit integrity. Reaching 0 is a suit breach: respawn at the safe cluster's beacon and
@@ -95,7 +97,7 @@ func reset_new_universe() -> void:
 	hull = BASE_HULL
 	carried_relics.clear()
 	safe_cluster_id = 0
-	saved_fuel = 70.0
+	saved_fuel = 0.0
 	saved_discovered_clusters.clear()
 	saved_awakened_clusters.clear()
 	saved_constellation_links.clear()
@@ -178,9 +180,9 @@ func get_max_fuel() -> float:
 	return table[clampi(lvl, 0, MAX_LEVEL)]
 
 
-func get_jet_fuel_cost_per_unit() -> float:
+func get_jet_cost() -> float:
 	var lvl := get_upgrade_level("jet_thruster")
-	var table: Array[float] = [3.1, 2.65, 2.25, 1.9, 1.6, 1.35]
+	var table: Array[float] = [50.0, 43.0, 37.0, 31.0, 26.0, 22.0]
 	return table[clampi(lvl, 0, MAX_LEVEL)]
 
 
@@ -258,6 +260,7 @@ func load_from_disk() -> bool:
 	saved_awakened_clusters = _to_int_array(d.get("awakened_clusters", []))
 	saved_visited_planets = _to_int_array(d.get("visited_planets", []))
 	saved_collected_orbs = _to_int_array(d.get("collected_orbs", []))
+	saved_away_s = maxf(0.0, Time.get_unix_time_from_system() - float(d.get("saved_at", 0.0)))
 	saved_collected_relics = _to_int_array(d.get("collected_relics", []))
 	carried_relics = _to_int_array(d.get("carried_relics", []))
 	safe_cluster_id = int(d.get("safe_cluster", 0))
@@ -325,7 +328,7 @@ func save_to_disk(universe: UniverseManager, player_pos: Vector3, fuel: float) -
 
 	var col_o: Array[int] = []
 	for o in universe.orbs:
-		if bool(o["collected"]):
+		if universe.is_orb_gone(int(o["id"])):
 			col_o.append(int(o["id"]))
 
 	var col_r: Array[int] = []
@@ -350,6 +353,7 @@ func save_to_disk(universe: UniverseManager, player_pos: Vector3, fuel: float) -
 		"planet_owners": owners,
 		"camera_zoom": camera_zoom,
 		"collected_orbs": col_o,
+		"saved_at": Time.get_unix_time_from_system(),
 		"collected_relics": col_r,
 		"carried_relics": carried_relics,
 		"safe_cluster": safe_cluster_id,

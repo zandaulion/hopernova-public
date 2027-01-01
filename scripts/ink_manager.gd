@@ -20,13 +20,13 @@ signal void_ramp_blocked(world_pos: Vector3)
 signal out_of_fuel(world_pos: Vector3)
 
 @export var max_fuel: float = 100.0
-@export var start_fuel: float = 65.0
-@export var jet_fuel_cost_per_unit: float = 3.1
-@export var jet_min_fuel_to_start: float = 5.0
+@export var start_fuel: float = 0.0
+## What one jet costs, however long the swipe: a jump to the next cluster.
+@export var jet_cost: float = 50.0
 @export var max_stroke_points: int = 48
 @export var max_jet_length: float = 12.0
 
-var current_fuel: float = 65.0
+var current_fuel: float = 0.0
 var drawing_enabled: bool = false
 
 var _universe: UniverseManager
@@ -84,7 +84,7 @@ func sync_upgrade_stats() -> void:
 	if _progression == null:
 		return
 	max_fuel = _progression.get_max_fuel()
-	jet_fuel_cost_per_unit = _progression.get_jet_fuel_cost_per_unit()
+	jet_cost = _progression.get_jet_cost()
 	current_fuel = minf(current_fuel, max_fuel)
 	fuel_changed.emit(current_fuel, max_fuel, _is_jet_active())
 
@@ -105,6 +105,18 @@ func reset_ink() -> void:
 	_is_multi_panning = false
 	_suppress_draw_until_released = false
 	fuel_changed.emit(current_fuel, max_fuel, false)
+
+
+## Lets go of whatever the fingers were doing; a path half drawn stays as far as it got.
+func drop_touches() -> void:
+	if _active_stroke and is_instance_valid(_active_stroke):
+		_finalize_stroke(_active_stroke)
+	_active_stroke = null
+	_stroke_fuel_spent = 0.0
+	_touches.clear()
+	_active_touch_index = -1
+	_is_multi_panning = false
+	_suppress_draw_until_released = false
 
 
 func clear_all_strokes() -> void:
@@ -133,7 +145,7 @@ func set_jet_button_held(held: bool) -> void:
 		var press_dur := now - _jet_press_time
 		_jet_held = false
 		if not _used_jet_while_held and press_dur < 0.28:
-			if current_fuel >= jet_min_fuel_to_start:
+			if current_fuel >= jet_cost:
 				_jet_armed = not _jet_armed
 			else:
 				_jet_armed = false
@@ -201,7 +213,7 @@ func is_jet_armed() -> bool:
 
 
 func _is_jet_active() -> bool:
-	return current_fuel >= jet_min_fuel_to_start and (_jet_held or _jet_armed or Input.is_key_pressed(KEY_SHIFT))
+	return current_fuel >= jet_cost and (_jet_held or _jet_armed or Input.is_key_pressed(KEY_SHIFT))
 
 
 func _process(delta: float) -> void:
@@ -220,7 +232,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			fuel_changed.emit(current_fuel, max_fuel, _is_jet_active())
 		elif key_ev.pressed:
 			if key_ev.keycode == KEY_2:
-				if current_fuel >= jet_min_fuel_to_start:
+				if current_fuel >= jet_cost:
 					_jet_armed = not _jet_armed
 					fuel_changed.emit(current_fuel, max_fuel, _is_jet_active())
 				else:
@@ -233,7 +245,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_RIGHT and mb.pressed:
-			if current_fuel >= jet_min_fuel_to_start:
+			if current_fuel >= jet_cost:
 				_jet_armed = not _jet_armed
 				fuel_changed.emit(current_fuel, max_fuel, _is_jet_active())
 			return
@@ -342,7 +354,7 @@ func _handle_single_touch_down(touch_index: int, screen_pos: Vector2) -> void:
 	# Check if user wants to fire the fuel-consuming Cyan Jet
 	var jet_requested := _jet_held or _jet_armed or Input.is_key_pressed(KEY_SHIFT)
 	if jet_requested:
-		if current_fuel < jet_min_fuel_to_start:
+		if current_fuel < jet_cost:
 			_jet_armed = false
 			fuel_changed.emit(current_fuel, max_fuel, false)
 			out_of_fuel.emit(world_pos)
@@ -486,21 +498,14 @@ func _extend_stroke(screen_pos: Vector2) -> void:
 			void_ramp_blocked.emit(world_pos)
 		return
 
-	if is_jet and current_fuel <= 0.4:
-		_finalize_stroke(_active_stroke)
-		_active_stroke = null
-		out_of_fuel.emit(world_pos)
-		return
-
 	if is_jet:
 		world_pos += _jet_offset
 	var added_len := _active_stroke.add_point(world_pos)
 	if added_len > 0.0:
 		_stroke_drawn_length += added_len
-		if is_jet:
-			var cost := added_len * jet_fuel_cost_per_unit
-			_stroke_fuel_spent += cost
-			current_fuel = maxf(0.0, current_fuel - cost)
+		if is_jet and _stroke_fuel_spent <= 0.0: # paid whole as it starts; a mere tap gets it back
+			_stroke_fuel_spent = jet_cost
+			current_fuel = maxf(0.0, current_fuel - jet_cost)
 			fuel_changed.emit(current_fuel, max_fuel, _is_jet_active())
 
 		if _audio_manager and _audio_manager.has_method("sing_ink"):

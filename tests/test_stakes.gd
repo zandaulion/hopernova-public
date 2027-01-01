@@ -64,10 +64,14 @@ func _process(_delta: float) -> bool:
 			check(prog.carried_relics.is_empty(), "breach drops carried relics")
 			check(not bool(u.relics[rid]["collected"]), "lost relic is back where it was found")
 			check(is_equal_approx(prog.hull, prog.get_max_hull()), "suit restored after breach")
-			var spawn: Vector3 = u.get_safe_respawn_pos(0)
-			check(UniverseManager.wrapped_dist(a.position, spawn) < 2.0, "breach respawns at the start (no beacon touched yet)")
+			check(gm.is_breaking() and not a.is_active, "the ship takes no part while it breaks")
 			check(prog.relics == 0, "no relics banked")
-		360:
+		496:
+			var spawn: Vector3 = u.get_safe_respawn_pos(0)
+			check(not gm.is_breaking() and a.is_active, "three seconds later (a long trip) it flies again")
+			check(UniverseManager.wrapped_dist(a.position, spawn) < 3.0, "breach respawns at the start (no beacon touched yet)")
+			check(prog.carried_relics.is_empty(), "the lost relic did not fly back to the broken ship")
+		504:
 			check(is_equal_approx(prog.hull, prog.get_max_hull()), "breach grace protects right after respawn")
 			# Warp blocked from an un-awakened cluster.
 
@@ -84,7 +88,7 @@ func _process(_delta: float) -> bool:
 			gm._on_warp_to_cluster(other)
 			check(UniverseManager.wrapped_dist(a.position, u.get_cluster_warp_pos(other)) < 2.0, "warp works from an awakened cluster")
 			check(ink.current_fuel <= fuel_before + 0.01, "warp no longer refills fuel")
-		420:
+		564:
 			# Hazard damage.
 			gm._breach_grace = 0.0
 			prog.hull = 100.0
@@ -98,6 +102,9 @@ func _process(_delta: float) -> bool:
 			check(is_equal_approx(prog.hull, 15.0), "emergency warp costs 35 hull (%.1f)" % prog.hull)
 			gm._on_rescue_pressed()
 			check(is_equal_approx(prog.hull, prog.get_max_hull()) and gm._breach_grace > 0.0, "emergency warp on a weak suit is a breach")
+			for i in 4: # through the break, the trip and the return
+				gm._hud.hull_break.advance(1.0)
+			check(not gm.is_breaking() and a.is_active, "and the ship is back")
 			# Banking at an awakened beacon by touch.
 			u._on_relic_collected_internal(u.clusters[0]["relic_ids"][1], a.global_position)
 			gm._on_beacon_touched(other, Vector3.ZERO)
@@ -116,7 +123,7 @@ func _process(_delta: float) -> bool:
 			u.update_streaming(dest, dest, true)
 			gm._breach_grace = 0.0
 			prog.hull = 100.0
-		600:
+		744:
 			var on_crimson: bool = a.active_planet != null and a.active_planet.is_heavy_crimson()
 			check(on_crimson and prog.hull < 96.0, "standing on a heavy crimson planet burns the suit (on crimson: %s, hull %.1f)" % [on_crimson, prog.hull])
 			# Save round trip.

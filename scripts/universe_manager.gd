@@ -114,6 +114,8 @@ var _trap_last_ms: Dictionary = {}
 var _trap_rest_until: Dictionary = {}
 const REQUEST_RETRY_MS := 1200
 var collected_orb_count: int = 0
+## A collected orb grows back after this long, so a swept cluster is never out of fuel for good.
+const ORB_REGROW_MS := 300000
 var current_cluster_id: int = 0
 ## Bumped whenever something the star map shows changes (owners, beacons, discovery, relics),
 ## so the map redraws its clusters only then.
@@ -228,9 +230,12 @@ func apply_saved_state(prog: ProgressionManager) -> void:
 		if pid >= 0 and pid < planets.size():
 			planets[pid]["visited"] = true
 
+	# The time away counts, so after five minutes everything is back.
+	var orb_wait := ORB_REGROW_MS - clampi(int(prog.saved_away_s * 1000.0), 0, ORB_REGROW_MS)
 	for oid in prog.saved_collected_orbs:
-		if oid >= 0 and oid < orbs.size():
+		if oid >= 0 and oid < orbs.size() and orb_wait > 0:
 			orbs[oid]["collected"] = true
+			orbs[oid]["back_ms"] = GameClock.msec() + orb_wait
 
 	for rid in prog.saved_collected_relics:
 		if rid >= 0 and rid < relics.size():
@@ -317,7 +322,11 @@ func update_streaming(player_pos: Vector3, camera_pos: Vector3, force: bool = fa
 		for oid in (c["orb_ids"] as Array):
 			var o_data := orbs[int(oid)]
 			if bool(o_data["collected"]):
-				continue
+				if is_orb_gone(int(oid)):
+					continue
+				o_data["collected"] = false
+				o_data["grow"] = true
+				collected_orb_count -= 1
 			var o_pos := o_data["pos"] as Vector3
 			if wrapped_dist(camera_pos, o_pos) <= cam_r * 0.9 or wrapped_dist(player_pos, o_pos) <= STREAM_RADIUS_PLAYER:
 				wanted_orbs[int(oid)] = true
@@ -423,6 +432,9 @@ func _sync_orbs(wanted: Dictionary, anchor: Vector3) -> void:
 			orb.collected.connect(_on_orb_collected_internal.bind(int(oid)))
 			add_child(orb)
 			_spawned_orbs[oid] = orb
+			if orbs[int(oid)].get("grow", false):
+				orbs[int(oid)]["grow"] = false
+				orb.grow_in()
 		else:
 			(_spawned_orbs[oid] as StarOrb).reanchor_position(render_pos)
 
@@ -654,6 +666,19 @@ func get_jet_target(from_pos: Vector3, exclude_cluster_id: int = -1) -> Dictiona
 	return best
 
 
+## Collected, and not yet due to grow back.
+func is_orb_gone(oid: int) -> bool:
+	return bool(orbs[oid]["collected"]) and GameClock.msec() < int(orbs[oid].get("back_ms", 0))
+
+
+## What one orb is worth in this cluster: half of its orbs fill an empty first tank. Clusters
+## poor in orbs give less than that in all, rich ones more.
+func get_orb_fuel(cid: int) -> float:
+	if cid < 0 or cid >= clusters.size():
+		return 3.0
+	return clampf(200.0 / maxf(1.0, (clusters[cid]["orb_ids"] as Array).size()), 2.0, 5.0)
+
+
 func get_current_cluster_beacon_delta(from_pos: Vector3) -> Dictionary:
 	if current_cluster_id < 0 or current_cluster_id >= clusters.size():
 		return {"valid": false}
@@ -793,6 +818,7 @@ func _on_orb_collected_internal(world_pos: Vector3, orb_id: int) -> void:
 		if bool(orbs[orb_id]["collected"]):
 			return
 		orbs[orb_id]["collected"] = true
+		orbs[orb_id]["back_ms"] = GameClock.msec() + ORB_REGROW_MS
 	collected_orb_count += 1
 	_spawned_orbs.erase(orb_id)
 	orb_collected.emit(world_pos)

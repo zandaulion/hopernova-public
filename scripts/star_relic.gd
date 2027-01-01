@@ -7,9 +7,20 @@ extends Area3D
 
 signal collected(relic_id: int, world_pos: Vector3)
 
+## Something rare is here: a soft pink halo with a slowly turning star of light, and now and
+## then a ring that spreads and fades. Seen from a screen away, but no beacon.
+const LIGHT := Color(1.0, 0.45, 0.88)
+const PING_EVERY_S := 2.8
+static var _halo_tex: GradientTexture2D
+static var _ring_tex: GradientTexture2D
+
 var relic_id: int = -1
+var _halo: MeshInstance3D
+var _rays: Node3D
+var _ping: MeshInstance3D
 var _base_pos: Vector3 = Vector3.ZERO
 var _visual: Node3D
+var _light_t: float = 0.0
 var _phase: float = 0.0
 var _collected: bool = false
 var _magnet_target: Node3D = null
@@ -24,6 +35,7 @@ func setup(rid: int, pos: Vector3, player_ref: Node3D) -> void:
 	_base_pos = position
 	_magnet_target = player_ref
 	_phase = randf_range(0.0, TAU)
+	_light_t = _phase # not all at the same beat
 
 	collision_layer = 16
 	collision_mask = 1
@@ -92,17 +104,70 @@ func _build_visual() -> void:
 		r.rotation_degrees = rot_deg
 		r.material_override = ring_mat
 		_visual.add_child(r)
+	_visual.scale = Vector3.ONE * 1.3
+	_build_light()
+
+
+func _build_light() -> void:
+	if _halo_tex == null:
+		_halo_tex = CollectLights.spot_texture()
+		_ring_tex = CollectLights.spot_texture()
+		var band := Gradient.new()
+		band.offsets = PackedFloat32Array([0.0, 0.72, 0.88, 0.95, 1.0])
+		band.colors = PackedColorArray([Color(1, 1, 1, 0), Color(1, 1, 1, 0), Color(1, 1, 1, 0.9), Color(1, 1, 1, 0.3), Color(1, 1, 1, 0)])
+		_ring_tex.width = 128
+		_ring_tex.height = 128
+		_ring_tex.gradient = band
+	_halo = _light_quad(_halo_tex, Vector2(3.8, 3.8), 0.28)
+	add_child(_halo)
+	_rays = Node3D.new()
+	add_child(_rays)
+	for size in [Vector2(4.6, 0.34), Vector2(0.34, 4.6)]:
+		_rays.add_child(_light_quad(_halo_tex, size, 0.9))
+	_ping = _light_quad(_ring_tex, Vector2(2.0, 2.0), 0.0)
+	add_child(_ping)
+
+
+func _light_quad(tex: Texture2D, size: Vector2, alpha: float) -> MeshInstance3D:
+	var quad := MeshInstance3D.new()
+	var mesh := QuadMesh.new()
+	mesh.size = size
+	quad.mesh = mesh
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	mat.albedo_texture = tex
+	mat.albedo_color = Color(LIGHT, alpha)
+	quad.material_override = mat
+	quad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return quad
+
+
+func _update_light(delta: float) -> void:
+	_light_t += delta
+	# Zoomed out it shrinks less than the world does, so it still reads as a spark.
+	var big := clampf(1.0 + (InkStroke.view_scale - 1.0) * 0.3, 1.0, 1.9)
+	_halo.scale = Vector3.ONE * big * (1.0 + 0.12 * sin(_light_t * 2.2))
+	_rays.scale = Vector3.ONE * big * (0.85 + 0.25 * sin(_light_t * 3.1))
+	_rays.rotation.z = _light_t * 0.35
+	var t := fposmod(_light_t, PING_EVERY_S) / 1.3
+	_ping.visible = t < 1.0
+	if _ping.visible:
+		_ping.scale = Vector3.ONE * big * (0.6 + 2.2 * (1.0 - pow(1.0 - t, 2.0)))
+		(_ping.material_override as StandardMaterial3D).albedo_color.a = 0.75 * (1.0 - t)
 
 
 func _process(delta: float) -> void:
 	if _collected:
 		return
 	_phase += delta * 2.5
+	_update_light(delta)
 	if _visual:
 		_visual.rotation.y += delta * 2.2
 		_visual.rotation.z = sin(_phase * 0.8) * 0.25
 
-	if _magnet_target and is_instance_valid(_magnet_target):
+	if _magnet_target and is_instance_valid(_magnet_target) and _magnet_target.get("is_broken") != true:
 		var tpos := Vector3(_magnet_target.global_position.x, _magnet_target.global_position.y, 0.0)
 		var d := global_position.distance_to(tpos)
 		if d < maxf(3.0, magnet_radius):

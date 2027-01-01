@@ -45,11 +45,15 @@ const VOID_SAFE_DEPTH := 25.0         # metres from the nearest cluster edge bef
 const VOID_DEEP_DEPTH := 75.0         # metres from the nearest cluster edge where it peaks
 const CRIMSON_HEAT := 2.5             # hull/s while standing on a heavy crimson planet
 const AWAKENED_REPAIR := 1.5          # hull/s regained inside an awakened cluster
-const BREACH_GRACE := 3.0             # seconds of no hull damage after a breach
+const BREACH_GRACE := 3.0             # seconds of no hull damage once back from a breach
+const MEND_REACH := 150.0             # metres: a beacon further than this is no help to a weak hull
+const BREAK_FAR := 130.0              # metres: a longer trip back is drawn on the map
 const MINE_HARVEST_FUEL := 8.0        # fuel per mine caught inside a drawn loop
 const HOP_HINT_HOPS := 5              # the tap-to-hop hint shows until this many hops
 
 var _breach_grace: float = 0.0
+## While a broken hull is on its way back: where to ({cid, pos, beacon}, see _home()).
+var _break_home: Dictionary = {}
 ## Laps round the current cluster's trap planet: the planet being circled, the ship's last
 ## angle round it, the angle turned since the last counted loop, when that loop was.
 var _trap_pid: int = -1
@@ -126,6 +130,11 @@ func _ready() -> void:
 	if PerfProbe.wanted():
 		add_child(PerfProbe.new())
 
+	_hud.hull_break.burst.connect(_on_break_burst)
+	_hud.hull_break.departed.connect(_on_break_departed)
+	_hud.hull_break.arrived.connect(_on_break_arrived)
+	_hud.hull_break.finished.connect(_on_break_finished)
+
 	# Wire subsystems
 	_obstacle_manager.initialize(_ink_manager)
 	_universe.initialize(_astronaut, _obstacle_manager, _ink_manager)
@@ -176,7 +185,6 @@ func _ready() -> void:
 	_universe.beacon_awakened.connect(_on_beacon_awakened)
 	_universe.slingshot_boosted.connect(_on_slingshot_boosted)
 	_universe.comet_harvested.connect(_on_comet_harvested)
-	_universe.planet_discovered.connect(_on_planet_discovered)
 	_universe.cluster_discovered.connect(_on_cluster_discovered)
 	_universe.planet_claimed.connect(_on_planet_claimed)
 	_universe.cluster_captured.connect(_on_cluster_captured)
@@ -187,7 +195,9 @@ func _ready() -> void:
 	_obstacle_manager.meteor_vortexed.connect(_on_meteor_vortexed)
 	_obstacle_manager.hazard_hit_player.connect(_on_hazard_hit_player)
 
-	_ink_manager.fuel_changed.connect(_hud.update_fuel)
+	_ink_manager.fuel_changed.connect(func(current: float, maximum: float, armed: bool) -> void:
+		_hud.set_jet_cost(_ink_manager.jet_cost)
+		_hud.update_fuel(current, maximum, armed))
 	_ink_manager.singularity_created.connect(_on_singularity_created)
 	_ink_manager.well_drawn.connect(func(center: Vector3, loop_r: float, life: float, rmult: float) -> void:
 		if _in_match and _net and state == GameState.PLAYING:
@@ -265,6 +275,7 @@ func _start_continue() -> void:
 
 
 func _start_new_universe() -> void:
+	_end_break()
 	_progression.reset_new_universe()
 	_obstacle_manager.reset_obstacles()
 	_universe.generate_universe(_progression.universe_seed)
@@ -322,6 +333,11 @@ func _process(delta: float) -> void:
 		return
 
 	_universe.update_streaming(_astronaut.position, _camera_rig.global_position)
+	_hud.set_map_home(_home()["pos"])
+	if is_breaking():
+		_obstacle_manager.update_obstacles(delta, _astronaut.position, _camera_rig.global_position, false)
+		_follow_break()
+		return
 	_obstacle_manager.update_obstacles(delta, _astronaut.position, _camera_rig.global_position, _universe.is_current_cluster_tempest())
 	_hud.update_offscreen_astronaut(_camera_rig.get_camera(), _astronaut.global_position)
 	_hud.set_hop_hint_visible(_hops_done < HOP_HINT_HOPS and _astronaut.has_hop_target())
@@ -345,7 +361,12 @@ func _process(delta: float) -> void:
 		and bool(cap["needs_beacon"]) and int(cap["owner"]) != Factions.me
 	var urgent := want_beacon and int(cap["owned"]) >= int(cap["needed"])
 	var bpos := _astronaut.global_position + (beacon.get("delta", Vector3.ZERO) as Vector3)
-	_hud.update_beacon_pointer(_camera_rig.get_camera(), bpos, float(beacon.get("dist", 0.0)), want_beacon, urgent, delta)
+	var mend := _mending_beacon(in_void) if _hull_warned else {}
+	if mend.is_empty():
+		_hud.update_beacon_pointer(_camera_rig.get_camera(), bpos, float(beacon.get("dist", 0.0)), want_beacon, urgent, delta)
+	else:
+		var way := mend["delta"] as Vector3
+		_hud.update_beacon_pointer(_camera_rig.get_camera(), _astronaut.global_position + way, way.length(), true, false, delta, true)
 	_update_waypoint(in_void)
 	_update_hull_environment(delta, in_void, float(neighbor.get("edge_dist", 0.0)))
 
@@ -576,20 +597,32 @@ func _update_hull_environment(delta: float, in_void: bool, void_depth: float) ->
 	elif _universe.current_cluster_id >= 0 and bool(_universe.clusters[_universe.current_cluster_id]["awakened"]):
 		rate = -AWAKENED_REPAIR
 	if rate > 0.0:
-		_damage_hull(rate * delta, "")
+		_hud.hull_draining()
+		_damage_hull(rate * delta, "", WHY_VOID if in_void else WHY_CRIMSON)
+		if is_breaking():
+			return
 	elif rate < 0.0 and _progression.hull < _progression.get_max_hull():
 		_hud.bar_filling(true)
 		_progression.hull = minf(_progression.get_max_hull(), _progression.hull - rate * delta)
 	_hud.update_hull(_progression.hull, _progression.get_max_hull())
 
 
-func _damage_hull(amount: float, callout: String) -> void:
+const WHY_MINE := "HIT BY A MINE"  # i18n
+const WHY_METEOR := "HIT BY A METEOR"  # i18n
+const WHY_COMET := "HIT BY A DEFENSE COMET"  # i18n
+const WHY_VOID := "VOID RADIATION"  # i18n
+const WHY_CRIMSON := "CRIMSON HEAT"  # i18n
+const WHY_WARP := "THE EMERGENCY WARP WAS TOO MUCH"  # i18n
+
+
+## why: what the player is told if this breaks the hull.
+func _damage_hull(amount: float, callout: String, why: String = "") -> void:
 	if state != GameState.PLAYING or _breach_grace > 0.0 or amount <= 0.0:
 		return
 	_progression.hull = maxf(0.0, _progression.hull - amount)
 	_hud.update_hull(_progression.hull, _progression.get_max_hull())
 	if _progression.hull <= 0.0:
-		_suit_breach()
+		_suit_breach(why)
 		return
 	var ratio := _progression.hull / _progression.get_max_hull()
 	if ratio < 0.3 and not _hull_warned:
@@ -602,34 +635,145 @@ func _damage_hull(amount: float, callout: String) -> void:
 		_hud.show_callout(callout, Color(1.0, 0.35, 0.5))
 
 
-func _suit_breach() -> void:
-	## Hull reached zero: carried relics return to where they were found, and the
-	## astronaut is pulled back to the last beacon they touched.
+## Where a broken hull takes the ship back to: the last beacon touched while it is still
+## ours, otherwise the planet we started on.
+func _home() -> Dictionary:
+	var cid := _progression.safe_cluster_id
+	if cid < 0 or cid >= _universe.clusters.size() or not bool(_universe.clusters[cid]["awakened"]):
+		cid = int(_universe.planets[_universe.spawn_planet_id]["cluster_id"])
+	return {"cid": cid, "pos": _universe.get_safe_respawn_pos(cid), "beacon": bool(_universe.clusters[cid]["awakened"])}
+
+
+## The beacon that mends a weak hull soonest: this cluster's own (awakening it mends too), or
+## from the void the nearest one that is awake. {} when none is within reach: in the void the
+## jet guide then shows the way to the nearest cluster, which is what saves the ship.
+func _mending_beacon(in_void: bool) -> Dictionary:
+	if not in_void:
+		var here := _universe.get_current_cluster_beacon_delta(_astronaut.position)
+		if bool(here.get("valid", false)):
+			return here
+	var best := {}
+	var at := UniverseManager.wrap_pos(_astronaut.position)
+	for c in _universe.clusters:
+		if bool(c["awakened"]):
+			var d := UniverseManager.shortest_delta(at, c["beacon_pos"] as Vector3)
+			if best.is_empty() or d.length() < (best["delta"] as Vector3).length():
+				best = {"delta": d}
+	return best if not best.is_empty() and (best["delta"] as Vector3).length() <= MEND_REACH else {}
+
+
+func is_breaking() -> bool:
+	return not _break_home.is_empty()
+
+
+## The hull reached zero: carried relics return to where they were found, and the ship comes
+## back at the last beacon it touched. The rules all change now; the next two and a half
+## seconds (HullBreak) show it, and the ship takes no part until they are over.
+func _suit_breach(why: String = "") -> void:
+	if is_breaking():
+		return
+	var here := UniverseManager.wrap_pos(_astronaut.position)
 	var lost := _progression.drop_carried_relics()
+	var relic_ways: Array[Vector3] = []
 	for rid in lost:
 		_universe.restore_relic(rid)
+		relic_ways.append(UniverseManager.shortest_delta(here, UniverseManager.wrap_pos(_universe.relics[rid]["pos"] as Vector3)))
 	hull_breached.emit(lost)
-	_hud.lose_relics(lost.size())
-	var safe_cid := _progression.safe_cluster_id
-	if safe_cid < 0 or safe_cid >= _universe.clusters.size() or not bool(_universe.clusters[safe_cid]["awakened"]):
-		safe_cid = 0
-	var dest := _universe.get_safe_respawn_pos(safe_cid)
-	_astronaut.warp_rescue_to(dest)
-	_universe.current_cluster_id = safe_cid
-	_universe.update_streaming(dest, dest, true)
-	_camera_rig.snap_to_target()
+	_break_home = _home()
 	_progression.hull = _progression.get_max_hull()
-	_hud.update_hull(_progression.hull, _progression.get_max_hull())
-	_ink_manager.set_fuel_exact(maxf(_ink_manager.current_fuel, _ink_manager.max_fuel * 0.4))
 	_breach_grace = BREACH_GRACE
 	_hull_warned = false
+	_save_now()
+
+	_ink_manager.drop_touches()
+	_ink_manager.drawing_enabled = false
+	_astronaut.break_apart()
+	StarOrb.magnet_radius = 0.0
+	StarRelic.magnet_radius = 0.0
+	_hud.hull_gone = true
+	_hud.update_hull(0.0, _progression.get_max_hull())
+	_hud.lose_relics(lost.size())
+	_hud.close_overlays()
+	_hud.hide_guides()
+	var told := I18n.t(why) if why != "" else ""
+	if not lost.is_empty():
+		told += ("  •  " if told != "" else "") + I18n.t("RELICS LOST: %d") % lost.size()
+	_hud.show_banner(I18n.t("HULL BROKEN"), told, Color(1.0, 0.5, 0.42), 1.0, true)
+	_audio_manager.play_sfx("hit")
+	_camera_rig.add_shake(0.45)
+	var way := UniverseManager.shortest_delta(here, _break_home["pos"])
+	var far := way.length() > BREAK_FAR
+	_hud.hull_break.start(_astronaut.position, _break_home["pos"] if far else _astronaut.position + way, far, not _in_match,
+		Factions.color_of(Factions.me), relic_ways, _camera_rig.get_focus(), _camera_rig.get_user_zoom())
+	_follow_break()
+
+
+## Every frame of a break: the camera, the line on the map, and in solo the slowed world.
+func _follow_break() -> void:
+	var b := _hud.hull_break
+	_camera_rig.hold(b.camera_at(), b.camera_z())
+	if b.is_far():
+		_hud.move_trip(b.trip_share(), b.open_share(), b.dive_share(), b.dive_ratio, _hud.screen_of(_astronaut.position))
+	# Solo only: a match is everyone's world.
+	Engine.time_scale = b.world_speed() if not _in_match else 1.0
+
+
+func _on_break_burst() -> void:
+	_astronaut.visible = false
 	_audio_manager.play_sfx("breach")
 	_camera_rig.add_shake(0.6)
-	if lost.is_empty():
-		_hud.show_callout(I18n.t("HULL BREACH — PULLED BACK TO SAFETY"), Color(1.0, 0.4, 0.36))
-	else:
-		_hud.show_callout(I18n.t("HULL BREACH — UNBANKED RELICS LOST: %d") % lost.size(), Color(1.0, 0.4, 0.36))
-	_save_now()
+
+
+## The ship is at the beacon from now on, unseen; the light is what travels.
+func _on_break_departed() -> void:
+	_astronaut.visible = false
+	var b := _hud.hull_break
+	var from := _astronaut.position
+	var way := UniverseManager.shortest_delta(UniverseManager.wrap_pos(from), _break_home["pos"])
+	if b.is_far():
+		b.dive_ratio = _camera_rig.px_per_m(_camera_rig.get_user_zoom()) / _hud.show_trip(from, way)
+	_astronaut.warp_rescue_to(_break_home["pos"] if b.is_far() else from + way)
+	_universe.current_cluster_id = int(_break_home["cid"])
+	_universe.update_streaming(_astronaut.position, _camera_rig.global_position, true)
+	_audio_manager.play_sfx("warp")
+
+
+func _on_break_arrived() -> void:
+	_hud.end_trip()
+	# It may have come the short way, over the universe's edge: everything goes back inside.
+	var inside := UniverseManager.wrap_pos(_astronaut.position)
+	var shift := inside - _astronaut.position
+	if shift.length() > 1.0:
+		_astronaut.position = inside
+		_astronaut.reset_physics_interpolation()
+		_shift_world(shift, inside)
+		_hud.hull_break.shift_for_wrap(shift)
+		_follow_break()
+	_fx_manager.spawn_shockwave(_astronaut.position, Factions.color_of(Factions.me), 4.0, 0.45)
+	var cname := str(_universe.clusters[int(_break_home["cid"])]["name"]).to_upper()
+	var where := I18n.t("BACK AT YOUR LAST BEACON: %s") if bool(_break_home["beacon"]) else I18n.t("BACK WHERE YOU STARTED: %s")
+	_hud.show_callout(where % cname, MinimapWidget.HOME_COL, 3.0)
+	_hud.hull_gone = false
+	_hud.update_hull(_progression.hull, _progression.get_max_hull())
+	_hud.collect_hull(_astronaut.position, _progression.hull)
+
+
+func _on_break_finished() -> void:
+	_end_break()
+	_ink_manager.drawing_enabled = state == GameState.PLAYING
+	_astronaut.come_back(BREACH_GRACE)
+
+
+## Stops showing a break, wherever it was. Leaving the universe needs no more than this.
+func _end_break() -> void:
+	Engine.time_scale = 1.0
+	if not is_breaking():
+		return
+	_break_home = {}
+	_hud.hull_break.stop()
+	_hud.end_trip()
+	_hud.hull_gone = false
+	_camera_rig.release()
 
 
 func _bank_and_repair(cid: int, beacon_pos: Vector3) -> void:
@@ -754,7 +898,9 @@ func _save_now() -> void:
 		return # a match never touches the solo save
 	if _progression and _universe and _astronaut and _ink_manager:
 		_progression.camera_zoom = _camera_rig.get_user_zoom()
-		_progression.save_to_disk(_universe, _astronaut.position, _ink_manager.current_fuel)
+		# Closed in the middle of a hull break, the game opens where the ship was going.
+		var at: Vector3 = _break_home["pos"] if is_breaking() else _astronaut.position
+		_progression.save_to_disk(_universe, at, _ink_manager.current_fuel)
 		_achievements.save()
 
 
@@ -773,7 +919,7 @@ func _on_upgrade_requested(upgrade_key: String) -> void:
 
 
 func _on_warp_to_cluster(cluster_id: int) -> void:
-	if state != GameState.PLAYING:
+	if state != GameState.PLAYING or is_breaking():
 		return
 	if not _universe.can_warp_from(_astronaut.position):
 		# Warps only work from an awakened cluster; from anywhere else the tap sets a waypoint.
@@ -833,7 +979,7 @@ func _update_waypoint(in_void: bool) -> void:
 func _on_beacon_awakened(cid: int, cname: String, total_awakened: int, world_pos: Vector3) -> void:
 	if state != GameState.PLAYING:
 		return
-	_collect_fuel(_ink_manager.max_fuel, world_pos, Color(1.0, 0.86, 0.36), 10)
+	_collect_fuel(_ink_manager.max_fuel * 0.5, world_pos, Color(1.0, 0.86, 0.36), 10)
 	var banked := _progression.bank_carried_relics()
 	_progression.safe_cluster_id = cid
 	_repair_hull(world_pos)
@@ -845,7 +991,7 @@ func _on_beacon_awakened(cid: int, cname: String, total_awakened: int, world_pos
 		_hud.show_callout(I18n.t("★★★ ALL %d CLUSTERS AWAKENED! UNIVERSE RESTORED! ★★★") % _universe.clusters.size(), Color(1.0, 0.94, 0.46))
 	else:
 		var extra := ("  •  " + I18n.t("RELICS BANKED: %d") % banked) if banked > 0 else ""
-		_hud.show_callout(I18n.t("★ %s AWAKENED! (%d/%d)  •  FULL FUEL & HULL") % [cname.to_upper(), total_awakened, _universe.clusters.size()] + extra, Color(1.0, 0.9, 0.44))
+		_hud.show_callout(I18n.t("★ %s AWAKENED! (%d/%d)  •  +50%% FUEL, FULL HULL") % [cname.to_upper(), total_awakened, _universe.clusters.size()] + extra, Color(1.0, 0.9, 0.44))
 	_save_now()
 
 
@@ -974,12 +1120,17 @@ func _on_aegis_absorbed(world_pos: Vector3) -> void:
 	_hud.show_callout(I18n.t("🛡 AEGIS SHIELD ABSORBED THE HIT!"), Color(0.38, 0.98, 1.0))
 
 
-func _on_universe_wrapped(shift: Vector3, new_pos: Vector3) -> void:
+## The ship went round the universe's edge: everything drawn goes along, so nothing jumps.
+func _shift_world(shift: Vector3, new_pos: Vector3) -> void:
 	_camera_rig.shift_for_wrap(shift)
 	_ink_manager.shift_for_wrap(shift)
 	_obstacle_manager.shift_for_wrap(shift)
 	_parallax.shift_for_wrap(shift)
 	_universe.shift_live_nodes_for_wrap(shift, new_pos)
+
+
+func _on_universe_wrapped(shift: Vector3, new_pos: Vector3) -> void:
+	_shift_world(shift, new_pos)
 	_hud.show_callout(I18n.t("✦ UNIVERSE EDGE WRAPPED ✦"), Color(0.55, 0.94, 1.0))
 
 
@@ -989,12 +1140,6 @@ func _on_cluster_discovered(_cid: int, cname: String, total_disc: int) -> void:
 	_collect_fuel(10.0, _astronaut.global_position, Color(1.0, 0.9, 0.45), 5)
 	_audio_manager.play_sfx("discover")
 	_hud.show_callout(I18n.t("ENTERED %s  (%d/%d)  +10%% FUEL") % [cname.to_upper(), total_disc, _universe.clusters.size()], Color(1.0, 0.9, 0.45))
-
-
-func _on_planet_discovered(_pid: int, _cid: int, _total_vis: int) -> void:
-	if state != GameState.PLAYING:
-		return
-	_collect_fuel(1.0, _astronaut.global_position, Color(1.0, 0.9, 0.45), 1)
 
 
 func _on_gravity_flipped(new_planet: Planetoid, _world_pos: Vector3) -> void:
@@ -1043,7 +1188,7 @@ func _update_jet_guide(delta: float, in_void: bool, cap: Dictionary) -> void:
 	var target := _universe.get_jet_target(_astronaut.position, -1 if in_void else _universe.current_cluster_id)
 	var wanted := (mine or at_edge) and not _astronaut.is_jet_coasting() \
 		and not (target.get("cluster", {}) as Dictionary).is_empty() and _astronaut.is_active
-	var need_fuel := wanted and _ink_manager.current_fuel < _ink_manager.jet_min_fuel_to_start
+	var need_fuel := wanted and _ink_manager.current_fuel < _ink_manager.jet_cost
 	_jet_want_s = _jet_want_s + delta if wanted and not need_fuel else 0.0
 	var coach := wanted and not need_fuel and (not _jet_learned or _jet_want_s > JET_COACH_AGAIN_S)
 	var cam := _camera_rig.get_camera()
@@ -1098,16 +1243,16 @@ func _on_out_of_fuel(_world_pos: Vector3) -> void:
 	if state != GameState.PLAYING:
 		return
 	_audio_manager.play_sfx("empty")
-	_hud.show_callout(I18n.t("OUT OF FUEL — GATHER ORBS OR CHASE A GOLDEN COMET!"), Color(1.0, 0.48, 0.36))
+	_hud.show_callout(I18n.t("NOT ENOUGH FUEL — GATHER ORBS OR CHASE A GOLDEN COMET!"), Color(1.0, 0.48, 0.36))
 
 
 func _on_rescue_pressed() -> void:
-	if state != GameState.PLAYING:
+	if state != GameState.PLAYING or is_breaking():
 		return
 	# The emergency warp strains the suit; if it cannot take the strain it is a breach.
 	if _breach_grace <= 0.0 and _progression.hull <= HULL_RESCUE_COST:
 		_progression.hull = 0.0
-		_suit_breach()
+		_suit_breach(WHY_WARP)
 		return
 	if _breach_grace <= 0.0:
 		_progression.hull -= HULL_RESCUE_COST
@@ -1164,13 +1309,16 @@ func _on_hazard_hit_player(world_pos: Vector3, impulse: Vector3, label: String) 
 		return
 	hazard_struck.emit(label)
 	var dmg := HULL_METEOR_DAMAGE
+	var why := WHY_METEOR
 	if label.contains("MINE"):
 		dmg = HULL_MINE_DAMAGE
+		why = WHY_MINE
 	elif label.contains("DEFENSE"):
 		dmg = HULL_DEFENSE_DAMAGE
-	_damage_hull(dmg, "")
+		why = WHY_COMET
+	_damage_hull(dmg, "", why)
 	if state != GameState.PLAYING or _breach_grace > 0.0:
-		return # the hit caused a breach; the breach callout says what happened
+		return # the hit caused a breach; the break says what happened
 	_fx_manager.spawn_shockwave(world_pos, Color(1.0, 0.22, 0.42), 3.5, 0.42)
 	_fx_manager.spawn_stardust_burst(world_pos, Color(1.0, 0.3, 0.45), 26, 8.5)
 	_audio_manager.play_sfx("hit")
@@ -1188,7 +1336,7 @@ func _collect_fuel(amount: float, world_pos: Vector3, color: Color, lights: int)
 func _on_orb_collected(world_pos: Vector3) -> void:
 	if state != GameState.PLAYING:
 		return
-	_collect_fuel(4.0, world_pos, Color(1.0, 0.86, 0.36), 2)
+	_collect_fuel(_universe.get_orb_fuel(_universe.current_cluster_id), world_pos, Color(1.0, 0.86, 0.36), 2)
 	_fx_manager.spawn_stardust_burst(world_pos, Color(1.0, 0.9, 0.42), 6, 3.5)
 	_audio_manager.play_sfx("orb")
 
@@ -1349,6 +1497,7 @@ func _on_match_started(info: Dictionary) -> void:
 		return
 	if state == GameState.PLAYING and not _in_match:
 		_save_now()
+	_end_break()
 	_in_match = true
 	_hud.set_look_editable(false)
 	_match_seed = seed_val
@@ -1469,7 +1618,8 @@ func _process_match(delta: float) -> void:
 		_tick_last_seconds()
 	if state != GameState.PLAYING or _ghosts == null:
 		return
-	_update_ship_contacts(delta)
+	if not is_breaking():
+		_update_ship_contacts(delta)
 	_shield_timer -= delta
 	if _shield_timer <= 0.0:
 		_shield_timer = 0.2
@@ -1666,6 +1816,7 @@ func _on_net_disconnected() -> void:
 
 ## Back to the solo universe exactly as it was saved before the match.
 func _restore_solo() -> void:
+	_end_break()
 	_in_match = false
 	_hud.set_look_editable(true)
 	_match_seed = -1

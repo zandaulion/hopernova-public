@@ -18,6 +18,7 @@ signal waypoint_requested(cluster_id: int)
 ## How many metres the compact radar spans, side to side.
 const COMPACT_SPAN := 340.0
 const WAYPOINT_COL := Color(0.4, 1.0, 0.86)
+const HOME_COL := Color(0.55, 1.0, 0.66)
 const ZOOM_MIN := 1.0
 const ZOOM_MAX := 4.0
 ## A touch that moves further than this (px) is a drag, not a tap.
@@ -33,6 +34,15 @@ var is_expanded: bool = false
 ## Returns [{slot, pos}] for the other players (empty in solo).
 var rival_source: Callable
 var waypoint_cid: int = -1
+## Where a broken hull takes you back to (INF: nowhere yet): marked with a small house.
+var home_pos := Vector3.INF
+## The trip back after a hull break: from, the way it goes, and how far along it is (0..1).
+var _trip_from := Vector3.INF
+var _trip_way := Vector3.ZERO
+var _trip_t := 0.0
+var _trip_zoom := 1.0 # the zoom to go back to
+var _trip_px := 0.0 # pixels per metre while the map moves by itself (0: the usual)
+var _trip_dive := 0.0
 var _t: float = 0.0
 ## Expanded view: the world point in the middle of the map, and the zoom (1 = whole universe).
 var _view_centre := Vector3(UniverseManager.UNIVERSE_W, UniverseManager.UNIVERSE_H, 0.0) * 0.5
@@ -75,6 +85,47 @@ func reset_view() -> void:
 	_view_centre = _home_world()
 	_touches.clear()
 	_dragged = false
+
+
+## Shows the whole trip, the map already open. Touches pass through until it is over.
+func start_trip(from: Vector3, way: Vector3) -> void:
+	_trip_from = from
+	_trip_way = way
+	_trip_t = 0.0
+	_trip_zoom = _zoom
+	_zoom = ZOOM_MIN
+	_view_centre = UniverseManager.wrap_pos(from + way * 0.5)
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+
+func move_trip(t: float) -> void:
+	_trip_t = t
+
+
+## The map moves by itself: it covers `rect` (on the screen), at px pixels per metre, with the
+## world point `world` at the screen point `at`. dive: 0..1, how far into the zoom at the end.
+func place_trip(rect: Rect2, px: float, world: Vector3, at: Vector2, dive: float) -> void:
+	set_anchors_preset(Control.PRESET_TOP_LEFT)
+	size = rect.size
+	global_position = rect.position
+	_trip_px = px
+	_trip_dive = dive
+	var off := (at - rect.get_center()) / px
+	_view_centre = UniverseManager.wrap_pos(world - Vector3(off.x, -off.y, 0.0))
+
+
+func is_on_trip() -> bool:
+	return _trip_from.is_finite()
+
+
+func end_trip() -> void:
+	_trip_px = 0.0
+	_trip_dive = 0.0
+	if not _trip_from.is_finite():
+		return
+	_trip_from = Vector3.INF
+	_zoom = _trip_zoom
+	mouse_filter = Control.MOUSE_FILTER_STOP
 
 
 func _gui_input(event: InputEvent) -> void:
@@ -164,7 +215,7 @@ func _pinch_mid() -> Vector2:
 
 ## Drags the map by a screen-pixel delta (the view centre moves the other way, wrapping).
 func _pan_px(d: Vector2) -> void:
-	var k := _px_per_m()
+	var k := px_per_m()
 	_view_centre = UniverseManager.wrap_pos(_view_centre - Vector3(d.x, -d.y, 0.0) / k)
 
 
@@ -173,10 +224,10 @@ func _zoom_at(z: float, anchor: Vector2) -> void:
 	z = clampf(z, ZOOM_MIN, ZOOM_MAX)
 	var c := _inner().get_center()
 	var off := anchor - c
-	var k0 := _px_per_m()
+	var k0 := px_per_m()
 	var world := _view_centre + Vector3(off.x, -off.y, 0.0) / k0
 	_zoom = z
-	var k1 := _px_per_m()
+	var k1 := px_per_m()
 	_view_centre = UniverseManager.wrap_pos(world - Vector3(off.x, -off.y, 0.0) / k1)
 
 
@@ -198,7 +249,7 @@ func _hit_test_cluster(local_pos: Vector2) -> int:
 	var best_d := INF
 	for c in _universe.clusters:
 		var pt := _to_map(c["center"] as Vector3)
-		var reach := maxf(float(c["radius"]) * _px_per_m(), 10.0) + 14.0
+		var reach := maxf(float(c["radius"]) * px_per_m(), 10.0) + 14.0
 		var d := local_pos.distance_to(pt)
 		if d < reach and d < best_d:
 			best_d = d
@@ -210,7 +261,7 @@ func _process(delta: float) -> void:
 	_t += delta
 	if _universe == null or _layer == null or not is_visible_in_tree():
 		return
-	var k := _px_per_m()
+	var k := px_per_m()
 	var key := [is_expanded, snappedf(k, 0.0001), size, _universe.map_version, _universe.clusters.size(),
 		_universe.current_cluster_id, Factions.me, _universe.match_mode]
 	var d := UniverseManager.shortest_delta(_layer_centre, _centre_world())
@@ -229,7 +280,7 @@ func _process(delta: float) -> void:
 func _drift_px() -> float:
 	# A universe barely bigger than the window has nothing past its edges to slide in: the
 	# seam would show, so it is redrawn as the ship moves (a MICRO map has two clusters).
-	var window := _inner().size.x / _px_per_m()
+	var window := _inner().size.x / px_per_m()
 	if UniverseManager.UNIVERSE_W < window * 1.7 and not is_expanded:
 		return 2.0
 	return _inner().size.x * 0.3
@@ -238,7 +289,7 @@ func _drift_px() -> float:
 ## World position → pixel in the cached layer (drawn around _layer_centre).
 func _to_layer(world: Vector3) -> Vector2:
 	var d := UniverseManager.shortest_delta(_layer_centre, UniverseManager.wrap_pos(world))
-	return _inner().get_center() + Vector2(d.x, -d.y) * _px_per_m()
+	return _inner().get_center() + Vector2(d.x, -d.y) * px_per_m()
 
 
 # --- Mapping -------------------------------------------------------------------------------
@@ -252,7 +303,9 @@ func _inner() -> Rect2:
 	return Rect2(Vector2(p, p), size - Vector2(p * 2.0, p * 2.0))
 
 
-func _px_per_m() -> float:
+func px_per_m() -> float:
+	if _trip_px > 0.0:
+		return _trip_px
 	var inner := _inner()
 	if is_expanded:
 		return inner.size.x / UniverseManager.UNIVERSE_W * _zoom
@@ -288,7 +341,7 @@ func _home_world() -> Vector3:
 ## World position → map pixel, by the shortest wrapped path from the map's centre.
 func _to_map(world: Vector3) -> Vector2:
 	var d := UniverseManager.shortest_delta(_centre_world(), UniverseManager.wrap_pos(world))
-	return _inner().get_center() + Vector2(d.x, -d.y) * _px_per_m()
+	return _inner().get_center() + Vector2(d.x, -d.y) * px_per_m()
 
 
 ## Where a ray from the map centre to pt leaves the inner rect (minus a margin).
@@ -315,7 +368,7 @@ func _draw_bg() -> void:
 	# Grid lines that scroll with the view: 100 m on the radar, quarters (then eighths) of the
 	# universe on the full map.
 	var grid_col := Color(0.39, 0.64, 0.78, 0.14)
-	var k := _px_per_m()
+	var k := px_per_m()
 	var cw := _centre_world()
 	var gc := inner.get_center()
 	var step := 100.0
@@ -359,12 +412,16 @@ func _draw() -> void:
 		draw_string_outline(font, tp, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 4, Color(0.01, 0.03, 0.05, 0.9))
 		draw_string(font, tp, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, l[2])
 
-	_draw_waypoint()
-	_draw_view_rect()
-	_draw_rivals(font)
-	_draw_player()
+	_draw_home()
+	if _trip_from.is_finite():
+		_draw_trip()
+	else:
+		_draw_waypoint()
+		_draw_view_rect()
+		_draw_rivals(font)
+		_draw_player()
 
-	if is_expanded:
+	if is_expanded and not _trip_from.is_finite():
 		_draw_pills(font)
 	draw_rect(Rect2(Vector2.ZERO, size), Color(0.42, 0.76, 1.0, 0.62 if is_expanded else 0.45), false, 2.0)
 
@@ -398,7 +455,7 @@ func _draw_constellations() -> void:
 			var pa := _to_layer(ca)
 			var pb := _to_layer(cb)
 			var d := UniverseManager.shortest_delta(ca, cb)
-			var dv := Vector2(d.x, -d.y) * _px_per_m()
+			var dv := Vector2(d.x, -d.y) * px_per_m()
 			var col := Color(1.0, 0.86, 0.38, 0.6)
 			_layer.draw_line(pa, pa + dv, col, 2.0)
 			if (pa + dv).distance_to(pb) > 1.0: # the short way wraps: the other half too
@@ -407,7 +464,7 @@ func _draw_constellations() -> void:
 
 func _draw_cluster(c: Dictionary) -> void:
 	var cid: int = c["id"]
-	var k := _px_per_m()
+	var k := px_per_m()
 	var pt := _to_layer(c["center"] as Vector3)
 	var r := maxf(float(c["radius"]) * k, 4.5)
 	# Off the compact window entirely: skip.
@@ -508,10 +565,43 @@ func _draw_view_rect() -> void:
 	var vh := 2.0 * dist * tan(deg_to_rad(fov_v) * 0.5)
 	var vp := get_viewport().get_visible_rect().size
 	var vw := vh * vp.x / maxf(vp.y, 1.0)
-	var k := _px_per_m()
+	var k := px_per_m()
 	var cp := _to_map(cam.global_position)
 	var box := Vector2(vw, vh) * k
 	draw_rect(Rect2(cp - box * 0.5, box), Color(0.45, 0.92, 1.0, 0.7), false, 1.3)
+
+
+## A small house over the place a broken hull takes you back to.
+func _draw_home() -> void:
+	if not home_pos.is_finite():
+		return
+	var s := 8.0 if is_expanded else 6.5
+	var p := _to_map(home_pos) + Vector2(0.0, -s * 2.0)
+	if not _inner().grow(-s).has_point(p):
+		return
+	var house := PackedVector2Array([p + Vector2(0, -s), p + Vector2(s, -s * 0.05), p + Vector2(s * 0.68, -s * 0.05), p + Vector2(s * 0.68, s * 0.85),
+		p + Vector2(-s * 0.68, s * 0.85), p + Vector2(-s * 0.68, -s * 0.05), p + Vector2(-s, -s * 0.05)])
+	draw_colored_polygon(house, HOME_COL)
+	house.append(house[0])
+	draw_polyline(house, Color(0.01, 0.05, 0.04, 0.95), 1.6, true)
+	draw_rect(Rect2(p + Vector2(-s * 0.2, s * 0.25), Vector2(s * 0.4, s * 0.6)), Color(0.01, 0.05, 0.04, 0.95))
+
+
+func _draw_trip() -> void:
+	var col := Factions.color_of(Factions.me)
+	var a := _to_map(_trip_from)
+	var b := a + Vector2(_trip_way.x, -_trip_way.y) * px_per_m()
+	var at := a.lerp(b, _trip_t)
+	draw_arc(a, 7.0, 0.0, TAU, 20, Color(1.0, 0.4, 0.36, 0.9), 2.0, true)
+	_draw_dashed(at, b, Color(col, 0.7))
+	draw_line(a, at, Color(col, 0.35), 9.0, true)
+	draw_line(a, at, col.lerp(Color.WHITE, 0.4), 3.0, true)
+	var pulse := 0.5 + 0.5 * sin(_t * 10.0)
+	draw_arc(b, 11.0 + 4.0 * pulse, 0.0, TAU, 32, Color(HOME_COL, 0.9), 2.5, true)
+	draw_circle(at, 11.0, Color(col, 0.4))
+	draw_circle(at, 6.0, Color.WHITE)
+	if _trip_dive > 0.0: # it has landed: one ring runs out as the map comes closer
+		draw_arc(b, 12.0 + 260.0 * _trip_dive, 0.0, TAU, 64, Color(HOME_COL, 1.0 - _trip_dive), 4.0, true)
 
 
 func _draw_player() -> void:
@@ -554,7 +644,7 @@ func _draw_waypoint() -> void:
 	if waypoint_cid < 0 or waypoint_cid >= _universe.clusters.size():
 		return
 	var c := _universe.clusters[waypoint_cid]
-	var k := _px_per_m()
+	var k := px_per_m()
 	var target := _to_map(c["center"] as Vector3)
 	var r := maxf(float(c["radius"]) * k, 4.5) + 8.0
 	var pulse := 0.5 + 0.5 * sin(_t * 3.5)

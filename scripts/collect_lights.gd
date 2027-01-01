@@ -26,6 +26,7 @@ var _falling: Array[Dictionary] = []
 var _flashes: Array[Dictionary] = [] # parts of a bar just filled: {bar, a, b, t, color}
 var _glows := {} # bar -> [strength, color]
 var _shimmer := {} # bar -> seconds left
+var _drain := 0.0 # seconds left of the hull bar losing light
 var _counter_glow := 0.0
 var _carried := 0
 var _to_fill := 0
@@ -44,17 +45,23 @@ func setup(fuel_bar: ProgressBar, hull_bar: ProgressBar, counter: Control) -> vo
 	var add := CanvasItemMaterial.new()
 	add.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
 	material = add
+	_spot = spot_texture()
+
+
+## A round soft light, white: tinted where it is drawn.
+static func spot_texture() -> GradientTexture2D:
 	var fade := Gradient.new()
 	fade.set_color(0, Color.WHITE)
 	fade.set_color(1, Color(1, 1, 1, 0))
 	fade.add_point(0.3, Color(1, 1, 1, 0.5))
-	_spot = GradientTexture2D.new()
-	_spot.width = 64
-	_spot.height = 64
-	_spot.fill = GradientTexture2D.FILL_RADIAL
-	_spot.fill_from = Vector2(0.5, 0.5)
-	_spot.fill_to = Vector2(0.5, 0.0)
-	_spot.gradient = fade
+	var tex := GradientTexture2D.new()
+	tex.width = 64
+	tex.height = 64
+	tex.fill = GradientTexture2D.FILL_RADIAL
+	tex.fill_from = Vector2(0.5, 0.5)
+	tex.fill_to = Vector2(0.5, 0.0)
+	tex.gradient = fade
+	return tex
 
 
 ## Everything lands at once (a new universe, the title).
@@ -64,6 +71,7 @@ func clear() -> void:
 	_flashes.clear()
 	_glows.clear()
 	_shimmer.clear()
+	_drain = 0.0
 	_counter_glow = 0.0
 	_to_fill = 0
 	bars_changed.emit()
@@ -82,6 +90,11 @@ func hull(from: Vector2, gained: float, color: Color, lights: int) -> void:
 ## Called every frame while a bar fills by itself.
 func shimmer(hull_bar: bool) -> void:
 	_shimmer[_hull_bar if hull_bar else _fuel_bar] = 0.3
+
+
+## Called every frame while the hull wears away (the void, a crimson planet): the other way round.
+func drain() -> void:
+	_drain = 0.3
 
 
 func _fill(bar: ProgressBar, from: Vector2, gained: float, color: Color, lights: int) -> void:
@@ -176,6 +189,7 @@ func _process(delta: float) -> void:
 		_glows[bar][0] = maxf(0.0, _glows[bar][0] - delta * 2.2)
 	for bar in _shimmer:
 		_shimmer[bar] = maxf(0.0, _shimmer[bar] - delta)
+	_drain = maxf(0.0, _drain - delta)
 	_counter_glow = maxf(0.0, _counter_glow - delta * 1.8)
 	var landed: Array[Dictionary] = []
 	for l in _lights:
@@ -275,6 +289,16 @@ func _draw_bars() -> void:
 			var x := lerpf(from, _bar_x(bar, bar.value) - global_position.x, fposmod(_clock * 0.9, 1.0))
 			var fade: float = sin(PI * fposmod(_clock * 0.9, 1.0)) * minf(1.0, _shimmer[bar] / 0.3)
 			draw_texture_rect(_spot, Rect2(x - 34, r.position.y - 5, 68, r.size.y + 10), false, Color(1, 1, 1, 0.8 * fade))
+	if _drain > 0.0: # red lights run back along the filled part and out of its end
+		var r := _rect(_hull_bar)
+		var from := r.end.x if _hull_bar.is_layout_rtl() else r.position.x
+		var out := -1.0 if _hull_bar.is_layout_rtl() else 1.0
+		var end := _bar_x(_hull_bar, _hull_bar.value) - global_position.x
+		for k in 2:
+			var t := fposmod(_clock * 1.1 + k * 0.5, 1.0)
+			var x := lerpf(maxf(from, end - 90.0) if out > 0.0 else minf(from, end + 90.0), end + out * 34.0, t * t)
+			var fade := sin(PI * t) * minf(1.0, _drain / 0.3)
+			draw_texture_rect(_spot, Rect2(x - 26, r.position.y - 7, 52, r.size.y + 14), false, Color(1.0, 0.3, 0.22, 0.95 * fade))
 	for f in _flashes:
 		var r := _rect(f["bar"])
 		var a := _bar_x(f["bar"], f["a"]) - global_position.x
@@ -301,11 +325,17 @@ func _glow(p: Vector2, radius: float, col: Color) -> void:
 	draw_texture_rect(_spot, Rect2(p - Vector2(radius, radius), Vector2(radius, radius) * 2.0), false, col)
 
 
-## The relic's four-pointed star; without a core it is hollow.
-func _star(p: Vector2, radius: float, turn: float, col: Color, core: Color) -> void:
+## Nine points: the last closes the outline.
+static func star_points(p: Vector2, radius: float, turn: float) -> PackedVector2Array:
 	var pts := PackedVector2Array()
 	for i in 9:
 		pts.append(p + Vector2.from_angle(turn + i * PI / 4.0) * (radius if i % 2 == 0 else radius * 0.36))
+	return pts
+
+
+## The relic's four-pointed star; without a core it is hollow.
+func _star(p: Vector2, radius: float, turn: float, col: Color, core: Color) -> void:
+	var pts := star_points(p, radius, turn)
 	if core.a > 0.0:
 		draw_colored_polygon(pts.slice(0, 8), col)
 		_glow(p, radius * 0.8, core)
