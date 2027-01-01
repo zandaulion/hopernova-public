@@ -69,6 +69,9 @@ var _caps: Dictionary = {}       # peer id -> level
 const CAPS_MICRO := 2
 ## From this level a phone hears when its ship stopped a rival taking a planet.
 const CAPS_GUARDED := 3
+## From this level a phone knows shared relics and powers (MatchPowers). A room with an older
+## phone in it plays without them.
+const CAPS_POWERS := 4
 ## The oldest game this server still plays with. Below it a phone is told to update instead of
 ## failing in odd ways. Raise it only for a change older games cannot follow (0: all may play).
 const OLDEST_CAPS := 0
@@ -120,6 +123,8 @@ class Room:
 	var race_target: int = DEFAULT_RACE_TARGET
 	var size_id: int = UniverseManager.SIZE_MEDIUM
 	var late_join: bool = true
+	var want_powers: bool = true # the host's setting; see _powers_on
+	var powers: MatchPowers # during a match with powers, else null
 	## Set by an old phone's host (it sends an AI count, not pilots): that many AI pilots,
 	## and people are not capped. -1 = the pilots rule.
 	var legacy_ai: int = -1
@@ -180,11 +185,11 @@ func on_hello(peer: int, action: String, player_name: String, device_id: String,
 			return
 		room = Room.new()
 		room.code = _new_code()
-		# Today's defaults: most planets, a micro universe, a full sky of 10 pilots. An app
+		# Today's defaults: most planets, a small universe, a full sky of 10 pilots. An app
 		# from before micro (caps < CAPS_MICRO) keeps the old ones, which it can show.
 		if int(_caps.get(peer, 0)) >= CAPS_MICRO:
 			room.goal = GOAL_PLANETS
-			room.size_id = UniverseManager.SIZE_MICRO
+			room.size_id = UniverseManager.SIZE_SMALL
 			room.pilots = Factions.MAX
 		_rooms[room.code] = room
 		log_line("room %s opened" % room.code)
@@ -212,6 +217,9 @@ func on_hello(peer: int, action: String, player_name: String, device_id: String,
 			break
 	if slot == -1:
 		if room.size_id == UniverseManager.SIZE_MICRO and int(_caps.get(peer, 0)) < CAPS_MICRO:
+			_tell(peer, "UPDATE HOPERNOVA TO JOIN THIS GAME")  # i18n
+			return
+		if room.powers != null and int(_caps.get(peer, 0)) < CAPS_POWERS:
 			_tell(peer, "UPDATE HOPERNOVA TO JOIN THIS GAME")  # i18n
 			return
 		newcomer_in_match = room.state == "playing"
@@ -253,6 +261,7 @@ func on_hello(peer: int, action: String, player_name: String, device_id: String,
 		room.players[slot]["away_ms"] = 0
 		room.players[slot]["left"] = false
 	room.players[slot]["name"] = _unique_name(room, slot, player_name)
+	room.players[slot]["caps"] = int(_caps.get(peer, 0))
 	if newcomer_in_match:
 		stats.late_join(took_over)
 	_peer_room[peer] = room.code
@@ -317,6 +326,8 @@ func _detach(peer: int, explicit: bool) -> void:
 		room.players[slot]["peer"] = 0 # keeps the slot (and, in a match, its planets)
 		room.players[slot]["away_ms"] = GameClock.msec()
 		room.players[slot]["left"] = explicit
+		if explicit and room.powers != null:
+			room.powers.drop(slot)
 	log_line("room %s: slot %d %s" % [code, slot, "left" if explicit else "dropped out"])
 	if _human_count(room) == 0 or _everyone_left(room):
 		_close(room) # only AI pilots would be left playing
@@ -399,6 +410,17 @@ func _apply_settings_v2(room: Room, s: Dictionary) -> void:
 			room.size_id = size_id
 	if s.has("late_join") and s["late_join"] is bool:
 		room.late_join = s["late_join"]
+	if s.has("powers") and s["powers"] is bool:
+		room.want_powers = s["powers"]
+
+
+## Powers need every person's phone to know them; an older one turns them off for the room.
+func _powers_on(room: Room) -> bool:
+	return room.want_powers and _all_know_powers(room)
+
+
+func _all_know_powers(room: Room) -> bool:
+	return _human_slots(room).all(func(s: int) -> bool: return int(room.players[s].get("caps", 0)) >= CAPS_POWERS)
 
 
 ## Whether every person in the room has a phone that knows the MICRO universe.
@@ -421,7 +443,8 @@ func ai_wanted(room: Room) -> int:
 func _settings_of(room: Room) -> Dictionary:
 	return {"duration_s": room.duration_s, "ai_count": ai_wanted(room), "ai_skill": room.ai_skill,
 		"pilots": room.pilots, "goal": room.goal, "race_target": room.race_target,
-		"size": room.size_id, "late_join": room.late_join}
+		"size": room.size_id, "late_join": room.late_join,
+		"powers": room.want_powers, "powers_ok": _all_know_powers(room)}
 
 
 func on_start(peer: int, duration_s: int, ai_count: int, ai_skill: int) -> void:
@@ -480,6 +503,7 @@ func _start(room: Room, peer: int) -> void:
 		var centre := room.gen.clusters[int(room.spawn_cluster[s])]["center"] as Vector3
 		room.bots[s] = MatchBot.new(int(s), room.ai_skill, centre)
 		_sync_bot(room, room.bots[s])
+	room.powers = MatchPowers.new(self, room) if _powers_on(room) else null
 	room.state = "playing"
 	if duration_override > 0:
 		room.duration_s = duration_override
@@ -496,7 +520,7 @@ func _start(room: Room, peer: int) -> void:
 
 
 func _start_info(room: Room, slot: int) -> Dictionary:
-	return {
+	var info := {
 		"seed": room.seed_val,
 		"slot": slot,
 		"remaining_ms": maxi(0, room.ends_ms - GameClock.msec()),
@@ -516,6 +540,9 @@ func _start_info(room: Room, slot: int) -> Dictionary:
 		"trap_charge": room.trap_charge,
 		"players": _player_list(room),
 	}
+	if room.powers != null:
+		info["powers"] = room.powers.picture(slot)
+	return info
 
 
 ## The race goal, never more than the universe has clusters.
@@ -571,7 +598,7 @@ func _claim(room: Room, slot: int, planet_id: int) -> void:
 	var pd: Dictionary = room.gen.planets[planet_id]
 	var cid := int(pd["cluster_id"])
 	var reach := float(pd["radius"]) + float(pd["gravity_range"]) + CLAIM_SLACK
-	if not _near(room, slot, pd["pos"] as Vector3, reach):
+	if not _near(room, slot, pd["pos"] as Vector3, reach) or (room.powers != null and room.powers.shut_for(slot, cid)):
 		return
 	var defender := defender_of(room, planet_id, slot)
 	if defender != Factions.NONE:
@@ -598,7 +625,7 @@ func _tell_guard(room: Room, defender: int, planet_id: int, by: int) -> void:
 	_net.rpc_id(p, "_xx_guarded", planet_id, by)
 
 
-## A planet's owner inside its gravity defends it: nobody else can take it then. Returns
+## A planet's owner inside its gravity (or near it with a wide guard) defends it: nobody else can take it then. Returns
 ## the defender's slot, or Factions.NONE. People count while their position is fresh; AI
 ## pilots always report.
 func defender_of(room: Room, planet_id: int, by_slot: int) -> int:
@@ -612,7 +639,8 @@ func defender_of(room: Room, planet_id: int, by_slot: int) -> int:
 	if int(pl["pos_ms"]) == 0 or GameClock.msec() - int(pl["pos_ms"]) > STALE_POS_MS:
 		return Factions.NONE
 	var pd: Dictionary = room.gen.planets[planet_id]
-	if not _near(room, owner, pd["pos"] as Vector3, float(pd["radius"]) + float(pd["gravity_range"])):
+	if not _near(room, owner, pd["pos"] as Vector3, float(pd["radius"]) + float(pd["gravity_range"])) \
+			and not (room.powers != null and room.powers.guards_planet(owner, planet_id)):
 		return Factions.NONE
 	return owner
 
@@ -657,9 +685,26 @@ func _beacon(room: Room, slot: int, cluster_id: int) -> void:
 		return
 	if not _near(room, slot, room.gen.clusters[cluster_id]["beacon_pos"] as Vector3, BEACON_SLACK):
 		return
+	if room.powers != null and room.powers.shut_for(slot, cluster_id):
+		return
 	room.beacon_owner[cluster_id] = slot
 	_broadcast(room, func(p: int) -> void: _net.rpc_id(p, "_cl_beacon", cluster_id, slot))
 	_refresh_cluster(room, cluster_id)
+
+
+## Relics and powers, in a match that has them.
+func on_relic(peer: int, what: int, id: int) -> void:
+	var room := _room_of(peer)
+	var slot := _slot_of(room, peer) if room != null else -1
+	if slot >= 0 and room.state == "playing" and room.powers != null:
+		room.powers.on_relic(slot, what, id)
+
+
+func on_power(peer: int, kind: int, at: int = -1) -> void:
+	var room := _room_of(peer)
+	var slot := _slot_of(room, peer) if room != null else -1
+	if slot >= 0 and room.state == "playing" and room.powers != null:
+		room.powers.use(slot, kind, at)
 
 
 ## A phone went all the way round a trap planet. The server keeps the count, so everyone
@@ -765,6 +810,8 @@ func _refresh_cluster(room: Room, cid: int) -> void:
 		log_line("room %s: slot %d captured cluster %d" % [room.code, holder, cid])
 	else:
 		log_line("room %s: slot %d took cluster %d from slot %d" % [room.code, holder, cid, prev])
+	if room.powers != null:
+		room.powers.captured(holder)
 	var owner := holder
 	var held := 0
 	for c in room.cluster_owner:
@@ -789,6 +836,8 @@ func tick(delta: float) -> void:
 			_end_match(room)
 		elif room.state == "playing":
 			_cool_traps(room, now)
+			if room.powers != null:
+				room.powers.step(now)
 		elif room.state == "lobby":
 			_expire_away(room, now)
 			if _rooms.has(code) and now - room.touched_ms > LOBBY_IDLE_MS:
@@ -846,6 +895,7 @@ func _end_match(room: Room) -> void:
 	log_line("room %s: match over: %s" % [room.code, ", ".join(summary)])
 	_broadcast(room, func(p: int) -> void: _net.rpc_id(p, "_cl_over", ranking))
 	room.state = "lobby"
+	room.powers = null
 	room.bots.clear() # the AI pilots stay in the room for the rematch, but stop flying
 	room.last_ranking = ranking
 	room.touched_ms = GameClock.msec()
@@ -1040,6 +1090,7 @@ func _sort_board() -> void:
 
 
 func _close(room: Room) -> void:
+	room.powers = null # they point at each other, so they would never be freed
 	if room.state == "playing":
 		stats.match_finished((GameClock.msec() - room.started_ms) / 1000.0)
 		room.state = "lobby"

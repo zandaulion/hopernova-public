@@ -15,6 +15,7 @@ const STAGGER_S := 0.045
 const FLASH_S := 0.55
 const FILL_EVERY_S := 0.22
 const TRAIL := 12
+const BEAT_S := 1.5 # the counter's heartbeat while relics are on board
 const RELIC := Color(1.0, 0.5, 0.9)
 const RELIC_CORE := Color(1.0, 0.93, 0.98)
 
@@ -29,6 +30,9 @@ var _shimmer := {} # bar -> seconds left
 var _drain := 0.0 # seconds left of the hull bar losing light
 var _counter_glow := 0.0
 var _carried := 0
+var _beat := 0.0 # where in the heartbeat, 0..1
+var _pop: Tween
+var _ring := StyleBoxFlat.new()
 var _to_fill := 0
 var _fill_t := 0.0
 var _clock := 0.0
@@ -46,9 +50,22 @@ func setup(fuel_bar: ProgressBar, hull_bar: ProgressBar, counter: Control) -> vo
 	add.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
 	material = add
 	_spot = spot_texture()
+	_ring.draw_center = false
+	_ring.set_border_width_all(3)
 
 
 ## A round soft light, white: tinted where it is drawn.
+static func ring_texture() -> GradientTexture2D:
+	var tex := spot_texture()
+	var band := Gradient.new()
+	band.offsets = PackedFloat32Array([0.0, 0.72, 0.88, 0.95, 1.0])
+	band.colors = PackedColorArray([Color(1, 1, 1, 0), Color(1, 1, 1, 0), Color(1, 1, 1, 0.9), Color(1, 1, 1, 0.3), Color(1, 1, 1, 0)])
+	tex.width = 128
+	tex.height = 128
+	tex.gradient = band
+	return tex
+
+
 static func spot_texture() -> GradientTexture2D:
 	var fade := Gradient.new()
 	fade.set_color(0, Color.WHITE)
@@ -151,8 +168,11 @@ func relics_to_fill() -> int:
 	return _to_fill
 
 
-## How many hollow stars the counter shows: it pulses softly while there are any.
+## How many hollow stars the counter shows: while there are any its
+## heart beats, as a reminder to take them to a beacon.
 func set_carried(count: int) -> void:
+	if _carried == 0 and count > 0:
+		_beat = 0.0
 	_carried = count
 
 
@@ -191,6 +211,10 @@ func _process(delta: float) -> void:
 		_shimmer[bar] = maxf(0.0, _shimmer[bar] - delta)
 	_drain = maxf(0.0, _drain - delta)
 	_counter_glow = maxf(0.0, _counter_glow - delta * 1.8)
+	_beat = fposmod(_beat + delta / BEAT_S, 1.0)
+	if _pop == null or not _pop.is_running():
+		_counter.pivot_offset = _counter.size * 0.5
+		_counter.scale = Vector2.ONE * (1.0 + 0.07 * _swell())
 	var landed: Array[Dictionary] = []
 	for l in _lights:
 		l["t"] += delta / FLIGHT_S
@@ -235,9 +259,11 @@ func _land(l: Dictionary) -> void:
 func _pop_counter() -> void:
 	_counter_glow = 1.0
 	_counter.pivot_offset = _counter.size * 0.5
-	var tw := _counter.create_tween()
-	tw.tween_property(_counter, "scale", Vector2(1.16, 1.16), 0.08).set_ease(Tween.EASE_OUT)
-	tw.tween_property(_counter, "scale", Vector2.ONE, 0.22).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	if _pop:
+		_pop.kill()
+	_pop = _counter.create_tween()
+	_pop.tween_property(_counter, "scale", Vector2(1.16, 1.16), 0.08).set_ease(Tween.EASE_OUT)
+	_pop.tween_property(_counter, "scale", Vector2.ONE, 0.22).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 
 ## Where a light is at t (0..1): slow at first, fast at the end.
@@ -313,12 +339,24 @@ func _rect(c: Control) -> Rect2:
 	return r
 
 
+## 0..1: quickly up at the start of a beat, slowly back, then a rest.
+func _swell() -> float:
+	if _carried <= 0:
+		return 0.0
+	return sin(PI * sqrt(minf(1.0, _beat / 0.7)))
+
+
 func _draw_counter() -> void:
 	var r := _rect(_counter)
-	var pulse := 0.16 + 0.12 * sin(_clock * 3.2) if _carried > 0 else 0.0
+	var pulse := 0.12 + 0.5 * _swell() if _carried > 0 else 0.0
 	var a := maxf(pulse, 0.85 * _counter_glow)
 	if a > 0.0:
 		draw_texture_rect(_spot, r.grow(22), false, Color(RELIC, a))
+	if _carried > 0: # a ring of light leaves its edge with every beat
+		var out := 20.0 * (1.0 - pow(1.0 - _beat, 2.0))
+		_ring.border_color = Color(RELIC, 0.9 * pow(1.0 - _beat, 1.5))
+		_ring.set_corner_radius_all(roundi(16.0 + out))
+		draw_style_box(_ring, r.grow(out))
 
 
 func _glow(p: Vector2, radius: float, col: Color) -> void:

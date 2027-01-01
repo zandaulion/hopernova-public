@@ -35,6 +35,11 @@ signal rejoin_failed(text: String)
 signal clock_tick(remaining_ms: int, away: PackedInt32Array)
 ## A trap planet's charge (PlanetEffects): TRAP_LOOPS means it just went supernova.
 signal trap_state_changed(planet_id: int, charge: int, by: int)
+## Relics and powers (MatchPowers). state: the slot that has it, or MatchPowers.FREE.
+signal relic_changed(id: int, pos: Vector3, state: int)
+signal purse_changed(purse: Dictionary)
+## Somebody's power: {kind, slot, x, y, planets, ms}, or ours refused: {kind, slot, no}.
+signal power_used(info: Dictionary)
 
 const DEFAULT_URL := "ws://127.0.0.1:8130"
 ## Written at build time; not in git. Line 1: the match server's address. Line 2 (optional):
@@ -180,9 +185,9 @@ func request_board(device_id: String) -> void:
 
 
 ## What this phone understands beyond the oldest protocol (MatchServer._caps):
-## 1 ship-to-ship messages, 2 the MICRO universe, 3 planet_guarded. Sent before the hello too, so the server
+## 1 ship-to-ship messages, 2 the MICRO universe, 3 planet_guarded, 4 powers. Sent before the hello too, so the server
 ## knows it when deciding whether this phone may join a MICRO game.
-const CAPS := 3
+const CAPS := 4
 ## Opening the link takes longer while a slow phone is still drawing its first frames.
 const FIRST_HANDSHAKE_S := 10.0
 
@@ -240,6 +245,19 @@ func send_trap_loop(planet_id: int, pos: Vector3, vel: Vector3) -> void:
 	if _online():
 		_sv_pos.rpc_id(1, pos.x, pos.y, vel.x, vel.y)
 		_tr_loop.rpc_id(1, planet_id)
+
+
+## What happened to a relic here (MatchPowers.GRAB, BANK, DROP, BUY), with a fresh position.
+func send_relic(what: int, id: int, pos: Vector3, vel: Vector3) -> void:
+	if _online():
+		_sv_pos.rpc_id(1, pos.x, pos.y, vel.x, vel.y)
+		_ya_relic.rpc_id(1, what, id)
+
+
+func send_power(kind: int, pos: Vector3, vel: Vector3, at: int = -1) -> void:
+	if _online():
+		_sv_pos.rpc_id(1, pos.x, pos.y, vel.x, vel.y)
+		_yb_power.rpc_id(1, kind, at)
 
 
 ## Called every frame during a match; sends a few times a second.
@@ -625,3 +643,34 @@ func _xw_well(slot: int, x: float, y: float, loop_r: float, life: float, radius_
 func _xx_guarded(planet_id: int, by: int) -> void:
 	_touch()
 	planet_guarded.emit(planet_id, by)
+
+
+# Relics and powers (MatchPowers), named _y to sort after all the others.
+@rpc("any_peer", "call_remote", "reliable")
+func _ya_relic(what: int, id: int) -> void:
+	if _ok():
+		server.on_relic(multiplayer.get_remote_sender_id(), what, id)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _yb_power(kind: int, at: int) -> void:
+	if _ok():
+		server.on_power(multiplayer.get_remote_sender_id(), kind, at)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _yc_relic(id: int, x: float, y: float, state: int) -> void:
+	_touch()
+	relic_changed.emit(id, Vector3(x, y, 0.0), state)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _yd_purse(purse: Dictionary) -> void:
+	_touch()
+	purse_changed.emit(purse)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _ye_power(info: Dictionary) -> void:
+	_touch()
+	power_used.emit(info)

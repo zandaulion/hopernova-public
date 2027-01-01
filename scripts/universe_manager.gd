@@ -715,6 +715,17 @@ func get_beacon_render_pos(cid: int) -> Vector3:
 	return Vector3.INF
 
 
+## How far from its centre a cluster goes, its outermost planets and a little air included.
+static func cluster_reach(c: Dictionary, all_planets: Array) -> float:
+	if not c.has("reach"):
+		var far := float(c["radius"])
+		for pid in c["planet_ids"]:
+			var pd: Dictionary = all_planets[int(pid)]
+			far = maxf(far, wrapped_dist(c["center"], pd["pos"]) + float(pd["radius"]) + 3.0)
+		c["reach"] = far
+	return c["reach"]
+
+
 func get_cluster_warp_pos(cluster_id: int) -> Vector3:
 	if cluster_id < 0 or cluster_id >= clusters.size():
 		return spawn_world_pos
@@ -736,6 +747,23 @@ func get_safe_respawn_pos(cluster_id: int) -> Vector3:
 		return get_cluster_warp_pos(cluster_id)
 	var start_p := planets[spawn_planet_id]
 	return wrap_pos((start_p["pos"] as Vector3) + Vector3(0.0, float(start_p["radius"]) + 0.52, 0.0))
+
+
+## A match with powers: the server says where every relic is, and whether someone has it.
+## A crowded match has more of them than the universe came with.
+func set_relic(relic_id: int, pos: Vector3, free: bool, cid: int = -1) -> void:
+	map_version += 1
+	if relic_id == relics.size() and cid >= 0 and cid < clusters.size():
+		relics.append({"id": relic_id, "cluster_id": cid, "pos": pos, "collected": not free})
+		(clusters[cid]["relic_ids"] as Array).append(relic_id)
+	if relic_id < 0 or relic_id >= relics.size():
+		return
+	relics[relic_id]["pos"] = pos
+	relics[relic_id]["collected"] = not free
+	var node: StarRelic = _spawned_relics.get(relic_id)
+	_spawned_relics.erase(relic_id) # drawn again at its new place if it is free
+	if is_instance_valid(node):
+		node.queue_free()
 
 
 func restore_relic(relic_id: int) -> void:

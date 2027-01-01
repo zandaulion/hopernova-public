@@ -111,13 +111,7 @@ func _build_visual() -> void:
 func _build_light() -> void:
 	if _halo_tex == null:
 		_halo_tex = CollectLights.spot_texture()
-		_ring_tex = CollectLights.spot_texture()
-		var band := Gradient.new()
-		band.offsets = PackedFloat32Array([0.0, 0.72, 0.88, 0.95, 1.0])
-		band.colors = PackedColorArray([Color(1, 1, 1, 0), Color(1, 1, 1, 0), Color(1, 1, 1, 0.9), Color(1, 1, 1, 0.3), Color(1, 1, 1, 0)])
-		_ring_tex.width = 128
-		_ring_tex.height = 128
-		_ring_tex.gradient = band
+		_ring_tex = CollectLights.ring_texture()
 	_halo = _light_quad(_halo_tex, Vector2(3.8, 3.8), 0.28)
 	add_child(_halo)
 	_rays = Node3D.new()

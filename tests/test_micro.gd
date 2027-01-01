@@ -47,8 +47,8 @@ func _initialize() -> void:
 	sv.on_caps(1001, 2)
 	sv.on_hello(1001, "host", "HOST", "dev-1001", "")
 	var room: MatchServer.Room = sv._room_of(1001)
-	check(room.goal == "planets" and room.size_id == UniverseManager.SIZE_MICRO and room.pilots == 10 and room.duration_s == 600 and room.late_join and room.ai_skill == 1,
-		"a new app hosts with today's defaults: most planets, micro, 10 min, late join, 10 pilots, normal")
+	check(room.goal == "planets" and room.size_id == UniverseManager.SIZE_SMALL and room.pilots == 10 and room.duration_s == 600 and room.late_join and room.ai_skill == 1,
+		"a new app hosts with today's defaults: most planets, small, 10 min, late join, 10 pilots, normal")
 	sv.on_hello(1009, "host", "OLD HOST", "dev-1009", "") # an app from before micro: the old defaults
 	var old_room: MatchServer.Room = sv._room_of(1009)
 	check(old_room.goal == "clusters" and old_room.size_id == UniverseManager.SIZE_MEDIUM and old_room.pilots == 4,

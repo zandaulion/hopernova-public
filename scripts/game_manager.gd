@@ -94,6 +94,23 @@ var hit_label: String = ""
 var _net: Node
 var _identity: PlayerIdentity
 var _in_match: bool = false
+## A game opened from here whose first lobby message is still to come.
+var _new_game := false
+var _server_has_powers := true
+## Shared relics and powers (MatchPowers): this match has them; answers about our relics still
+## on their way; planets a power is taking right now (one message for all of them).
+var _powers := false
+var _purse_wait := 0
+var _power_planets := {}
+var _power_hinted := false
+var _warp_hinted := false
+var _power_show: PowerShow
+## Clusters a rival cleared out: id -> {until, slot}. Our ship is kept off until then.
+var _closed := {}
+var _conquered_ms := -100000
+var _thrown := {} # the flight out: {from, to, t}
+var _closed_said_ms := -100000
+var _conquests := {} # cluster -> {slot, at_ms, said}
 var _match_seed: int = -1
 ## The match goal from the server ("clusters", "race" or "planets") and the race target.
 var _match_goal: String = "clusters"
@@ -226,6 +243,7 @@ func _ready() -> void:
 	_hud.volumes_changed.connect(_audio_manager.set_volumes)
 	_hud.upgrade_requested.connect(_on_upgrade_requested)
 	_hud.warp_cluster_requested.connect(_on_warp_to_cluster)
+	_hud.jump_cluster_picked.connect(_on_jump_picked)
 	_hud.waypoint_requested.connect(_on_waypoint_requested)
 	_hud.set_map_rivals(func() -> Array: return _ghosts.get_map_positions() if _in_match and _ghosts else [])
 	_setup_multiplayer()
@@ -359,6 +377,9 @@ func _process(delta: float) -> void:
 	# The beacon pointer: whenever this cluster's beacon is not ours and the cluster is open.
 	var want_beacon := not in_void and bool(beacon.get("valid", false)) and not cap.is_empty() \
 		and bool(cap["needs_beacon"]) and int(cap["owner"]) != Factions.me
+	if not in_void and _conquests.has(_universe.current_cluster_id) and bool(beacon.get("valid", false)) \
+			and int(_conquests[_universe.current_cluster_id]["slot"]) != Factions.me:
+		want_beacon = true # touching it stops a rival's conquest
 	var urgent := want_beacon and int(cap["owned"]) >= int(cap["needed"])
 	var bpos := _astronaut.global_position + (beacon.get("delta", Vector3.ZERO) as Vector3)
 	var mend := _mending_beacon(in_void) if _hull_warned else {}
@@ -674,9 +695,12 @@ func _suit_breach(why: String = "") -> void:
 		return
 	var here := UniverseManager.wrap_pos(_astronaut.position)
 	var lost := _progression.drop_carried_relics()
+	if not lost.is_empty():
+		_tell_relics(MatchPowers.DROP)
 	var relic_ways: Array[Vector3] = []
 	for rid in lost:
-		_universe.restore_relic(rid)
+		if not _powers: # there the server puts them back
+			_universe.restore_relic(rid)
 		relic_ways.append(UniverseManager.shortest_delta(here, UniverseManager.wrap_pos(_universe.relics[rid]["pos"] as Vector3)))
 	hull_breached.emit(lost)
 	_break_home = _home()
@@ -781,7 +805,7 @@ func _bank_and_repair(cid: int, beacon_pos: Vector3) -> void:
 	## this cluster the breach respawn point.
 	_progression.safe_cluster_id = cid
 	var was_damaged := _progression.hull < _progression.get_max_hull() - 1.0
-	var banked := _progression.bank_carried_relics() # before the repair: how low the hull was counts
+	var banked := _bank_relics() # before the repair: how low the hull was counts
 	_repair_hull(beacon_pos)
 	if banked > 0:
 		_audio_manager.play_sfx("bank")
@@ -906,6 +930,7 @@ func _save_now() -> void:
 
 func _on_upgrade_requested(upgrade_key: String) -> void:
 	if _progression.try_buy_upgrade(upgrade_key):
+		_tell_relics(MatchPowers.BUY, ProgressionManager.UPGRADE_INFO.keys().find(upgrade_key))
 		_audio_manager.play_sfx("upgrade")
 		if upgrade_key == "fuel_tank":
 			_ink_manager.add_fuel(35.0)
@@ -921,6 +946,9 @@ func _on_upgrade_requested(upgrade_key: String) -> void:
 func _on_warp_to_cluster(cluster_id: int) -> void:
 	if state != GameState.PLAYING or is_breaking():
 		return
+	if _is_shut(cluster_id):
+		_hud.show_callout(PowerPanel.words(MatchPowers.NO_ENTRY, 0), Color(1.0, 0.7, 0.4), 1.6)
+		return
 	if not _universe.can_warp_from(_astronaut.position):
 		# Warps only work from an awakened cluster; from anywhere else the tap sets a waypoint.
 		_on_waypoint_requested(cluster_id)
@@ -928,7 +956,12 @@ func _on_warp_to_cluster(cluster_id: int) -> void:
 		return
 	if cluster_id == _waypoint_cid:
 		_set_waypoint(-1)
-	var dest := _universe.get_cluster_warp_pos(cluster_id)
+	_land_in(cluster_id, _universe.get_cluster_warp_pos(cluster_id))
+	_save_now()
+
+
+## The ship is there at once (a warp, or a map jump).
+func _land_in(cluster_id: int, dest: Vector3) -> void:
 	_astronaut.warp_rescue_to(dest)
 	_universe.current_cluster_id = cluster_id
 	_universe.update_streaming(dest, dest, true)
@@ -936,7 +969,6 @@ func _on_warp_to_cluster(cluster_id: int) -> void:
 	_audio_manager.play_sfx("warp")
 	var cname := str(_universe.clusters[cluster_id]["name"]).to_upper()
 	_hud.show_callout(I18n.t("✦ WARPED TO %s ✦") % cname, Color(0.45, 0.96, 1.0))
-	_save_now()
 
 
 func _on_waypoint_requested(cluster_id: int) -> void:
@@ -980,18 +1012,25 @@ func _on_beacon_awakened(cid: int, cname: String, total_awakened: int, world_pos
 	if state != GameState.PLAYING:
 		return
 	_collect_fuel(_ink_manager.max_fuel * 0.5, world_pos, Color(1.0, 0.86, 0.36), 10)
-	var banked := _progression.bank_carried_relics()
+	var banked := _bank_relics()
 	_progression.safe_cluster_id = cid
 	_repair_hull(world_pos)
 	_fx_manager.spawn_shockwave(world_pos, Color(1.0, 0.86, 0.36), 6.5, 0.65)
 	_fx_manager.spawn_stardust_burst(world_pos, Color(1.0, 0.92, 0.48), 36, 9.5)
 	_audio_manager.play_sfx("beacon")
 	_camera_rig.add_shake(0.42)
-	if total_awakened >= _universe.clusters.size():
+	if GameClock.msec() - _conquered_ms < 1500:
+		pass # our conquest lit it: one message is enough
+	elif total_awakened >= _universe.clusters.size():
 		_hud.show_callout(I18n.t("★★★ ALL %d CLUSTERS AWAKENED! UNIVERSE RESTORED! ★★★") % _universe.clusters.size(), Color(1.0, 0.94, 0.46))
 	else:
 		var extra := ("  •  " + I18n.t("RELICS BANKED: %d") % banked) if banked > 0 else ""
 		_hud.show_callout(I18n.t("★ %s AWAKENED! (%d/%d)  •  +50%% FUEL, FULL HULL") % [cname.to_upper(), total_awakened, _universe.clusters.size()] + extra, Color(1.0, 0.9, 0.44))
+	if total_awakened == 2 and not (_in_match and _warp_hinted):
+		_warp_hinted = true
+		get_tree().create_timer(2.4).timeout.connect(func() -> void:
+			if state == GameState.PLAYING and not is_breaking():
+				_hud.show_banner(I18n.t("WARP IS OPEN"), I18n.t("TAP A BEACON ON THE MAP"), Color(1.0, 0.86, 0.38), 2.6, true))
 	_save_now()
 
 
@@ -1010,6 +1049,10 @@ func _on_planet_claimed(pid: int, cid: int, owner: int, world_pos: Vector3, prev
 	if _in_match and owner != Factions.NONE:
 		_hud.match_hud.update_scores(_live_scores())
 		_hud.match_hud.pop_score(owner, 1)
+		if _power_planets.has(pid):
+			if taken:
+				_hud.match_hud.pop_score(prev, -1)
+			return # the power says it once for all of them
 		if taken:
 			_hud.match_hud.pop_score(prev, -1)
 			if prev == Factions.me and _ghosts:
@@ -1082,6 +1125,13 @@ func _play_capture_fx(cid: int, owner: int) -> void:
 func _on_relic_collected(rid: int, world_pos: Vector3) -> void:
 	if state != GameState.PLAYING:
 		return
+	if _powers: # one relic for everyone: the server says who was first
+		_net.send_relic(MatchPowers.GRAB, rid, UniverseManager.wrap_pos(_astronaut.position), _astronaut.velocity)
+		return
+	_take_relic(rid, world_pos)
+
+
+func _take_relic(rid: int, world_pos: Vector3) -> void:
 	_hud.collect_relic(world_pos, true)
 	_progression.carry_relic(rid)
 	_fx_manager.spawn_shockwave(world_pos, Color(1.0, 0.42, 0.88), 4.0, 0.45)
@@ -1236,6 +1286,8 @@ func _on_cluster_edge_tethered(_world_pos: Vector3) -> void:
 	if state != GameState.PLAYING:
 		return
 	_edge_tether_ms = GameClock.msec()
+	if not _closed.is_empty():
+		return # thrown out a moment ago: there is no need to leave
 	_hud.show_callout(I18n.t("CLUSTER EDGE — TAP ⚡ JET, THEN SWIPE TO LEAVE"), Color(0.35, 0.95, 1.0))
 
 
@@ -1388,15 +1440,22 @@ func _setup_multiplayer() -> void:
 	if _net == null:
 		return
 	mh.host_pressed.connect(func() -> void:
+		_new_game = true
 		mh.set_busy(true)
 		mh.set_status(I18n.t("CONNECTING…"))
 		_net.host_room(_identity.pilot_name, _identity.device_id))
 	mh.join_pressed.connect(func(code: String) -> void:
+		_new_game = false
 		mh.set_busy(true)
 		mh.set_status(I18n.t("CONNECTING…"))
 		_net.join_room(code, _identity.pilot_name, _identity.device_id))
 	mh.start_pressed.connect(func(s: Dictionary) -> void: _net.start_match(s))
-	mh.settings_changed.connect(func(s: Dictionary) -> void: _net.send_settings(s))
+	mh.settings_changed.connect(func(s: Dictionary) -> void:
+		if not _server_has_powers:
+			s.erase("powers") # not chosen here: this server has none
+		_identity.match_settings.merge(s, true)
+		_identity.save()
+		_net.send_settings(s))
 	mh.board_pressed.connect(func() -> void:
 		mh.show_board_loading()
 		_net.request_board(_identity.device_id))
@@ -1438,6 +1497,15 @@ func _setup_multiplayer() -> void:
 			_wear_match_looks()
 		if _ghosts:
 			_ghosts.set_players(players)
+		_server_has_powers = settings.has("powers")
+		if _new_game and host_slot == _net.my_slot:
+			# A game just opened: it starts with what this player chose last time.
+			_new_game = false
+			var chosen := MatchHud.starting_settings(_identity.match_settings)
+			settings = settings.merged(chosen, true)
+			if not _server_has_powers:
+				settings.erase("powers")
+			_net.send_settings(chosen)
 		mh.update_lobby(players, host_slot, _net.my_slot, settings))
 	_net.match_started.connect(_on_match_started)
 	_net.planet_owner_changed.connect(func(pid: int, owner: int) -> void:
@@ -1453,6 +1521,10 @@ func _setup_multiplayer() -> void:
 	_net.planet_defended.connect(_on_planet_defended)
 	_net.planet_guarded.connect(func(_pid: int, _by: int) -> void: _match_tracker.on_guarded())
 	_net.rival_well.connect(_on_rival_well)
+	_net.relic_changed.connect(_on_relic_changed)
+	_net.purse_changed.connect(_on_purse)
+	_net.power_used.connect(_on_power_used)
+	_hud.power_panel.power_pressed.connect(_use_power)
 	_net.trap_state_changed.connect(func(pid: int, charge: int, by: int) -> void:
 		if _in_match:
 			_universe.apply_trap_state(pid, charge, by))
@@ -1464,7 +1536,7 @@ func _setup_multiplayer() -> void:
 	_universe.beacon_requested.connect(func(cid: int) -> void:
 		_net.send_beacon(cid, UniverseManager.wrap_pos(_astronaut.position), _astronaut.velocity))
 	_universe.planet_lost.connect(func(pid: int, _cid: int, by: int) -> void:
-		if _in_match and state == GameState.PLAYING:
+		if _in_match and state == GameState.PLAYING and not _power_planets.has(pid):
 			_audio_manager.play_sfx("lost", 0.0, 1.0, _place_of(_universe.planets[pid]["pos"]))
 			_hud.show_callout(I18n.t("%s TOOK ONE OF YOUR PLANETS") % _player_name(by), Factions.color_of(by), 1.4))
 	_universe.beacon_lost.connect(func(cid: int, cname: String, by: int) -> void:
@@ -1491,6 +1563,7 @@ func _on_match_started(info: Dictionary) -> void:
 	if _in_match and seed_val == _match_seed:
 		# Back after a dropped connection: same universe, just catch up.
 		_universe.apply_match_snapshot(info.get("planet_owners", PackedInt32Array()), info.get("beacon_owners", PackedInt32Array()), info.get("cluster_owners", PackedInt32Array()), info.get("trap_charge", {}))
+		_apply_powers(info)
 		_hud.match_hud.show_match_bar(int(info.get("remaining_ms", 0)))
 		_ghosts.set_players(_match_players)
 		_match_tracker.start(info, true)
@@ -1515,6 +1588,9 @@ func _on_match_started(info: Dictionary) -> void:
 	_universe.apply_match_snapshot(info.get("planet_owners", PackedInt32Array()), info.get("beacon_owners", PackedInt32Array()), info.get("cluster_owners", PackedInt32Array()), info.get("trap_charge", {}))
 	_universe.set_spawn_cluster(int(info.get("spawn_cluster", 0)))
 	_progression.safe_cluster_id = _universe.current_cluster_id
+	_power_hinted = false
+	_warp_hinted = false
+	_apply_powers(info)
 	_apply_sky(_universe.sky_palette)
 	_astronaut.sync_upgrade_stats()
 	_astronaut.reset_to_start()
@@ -1616,6 +1692,8 @@ func _process_match(delta: float) -> void:
 		_match_tracker.on_scores(scores)
 	if state == GameState.PLAYING:
 		_tick_last_seconds()
+		_keep_off(delta)
+		_count_conquest()
 	if state != GameState.PLAYING or _ghosts == null:
 		return
 	if not is_breaking():
@@ -1726,6 +1804,338 @@ func _on_rival_well(slot: int, pos: Vector3, loop_r: float, life: float, rmult: 
 	_ink_manager.spawn_rival_well(_astronaut.position + d, loop_r, life, rmult, Factions.color_of(slot))
 
 
+# --- Shared relics and powers (MatchPowers) ---------------------------------------------
+
+## From the match's start info, also after a dropped link. Without "powers": a match (or solo
+## play) where relics are everyone's own and only buy upgrades.
+func _apply_powers(info: Dictionary) -> void:
+	var pic: Dictionary = info.get("powers", {})
+	_powers = not pic.is_empty()
+	_purse_wait = 0
+	_power_planets.clear()
+	_closed.clear()
+	_thrown.clear()
+	_conquests.clear()
+	_show_alerts()
+	_hud.set_powers(_powers)
+	if _power_show == null:
+		_power_show = PowerShow.new()
+		get_parent().add_child(_power_show)
+		_power_show.fx = _fx_manager
+		_power_show.place_of = _place_of
+		_power_show.guarded = _guarded_planets
+		_power_show.ship_of = func(slot: int) -> Vector3:
+			return _astronaut.global_position if slot == Factions.me else _ghosts.render_pos_of(slot)
+		_power_show.planet_at = func(pid: int) -> Vector3: return _universe.planet_render_pos(pid, _astronaut.global_position)
+	_power_show.clear()
+	if not _powers:
+		return
+	var at: PackedFloat32Array = pic["relics"]
+	for i in at.size() / 4:
+		_universe.set_relic(i, Vector3(at[i * 4], at[i * 4 + 1], 0.0), int(at[i * 4 + 2]) == MatchPowers.FREE, int(at[i * 4 + 3]))
+	for key in pic["levels"]:
+		_progression.upgrades[key] = int(pic["levels"][key])
+	_astronaut.sync_upgrade_stats()
+	_ink_manager.sync_upgrade_stats()
+	for slot in pic.get("guards", {}):
+		if int(pic["guards"][slot]) > 0:
+			_power_show.guard(int(slot), Factions.color_of(int(slot)), float(pic["guards"][slot]) / 1000.0)
+	for c in pic.get("closed", []):
+		_close_cluster(int(c[0]), int(c[1]), int(c[2]))
+	for c in pic.get("conquests", []):
+		_begin_conquest(int(c[0]), int(c[1]), int(c[2]))
+	_on_purse(pic["purse"])
+
+
+func _tell_relics(what: int, id: int = 0) -> void:
+	if _powers:
+		_purse_wait += 1
+		_net.send_relic(what, id, UniverseManager.wrap_pos(_astronaut.position), _astronaut.velocity)
+
+
+func _bank_relics() -> int:
+	var banked := _progression.bank_carried_relics()
+	if banked > 0:
+		_tell_relics(MatchPowers.BANK)
+		if _powers and not _power_hinted:
+			_power_hinted = true
+			get_tree().create_timer(2.2).timeout.connect(func() -> void:
+				if _powers and state == GameState.PLAYING:
+					_hud.show_callout(I18n.t("TAP ✦ TO USE A POWER"), PowerPanel.PINK, 3.0))
+	return banked
+
+
+func _on_relic_changed(id: int, pos: Vector3, holder: int) -> void:
+	if not _powers:
+		return
+	_universe.set_relic(id, pos, holder == MatchPowers.FREE)
+	if holder == Factions.me and not _progression.carried_relics.has(id) and state == GameState.PLAYING:
+		_take_relic(id, _place_of(pos))
+
+
+func _on_purse(purse: Dictionary) -> void:
+	if not _powers:
+		return
+	if bool(purse.get("reply", false)):
+		_purse_wait = maxi(0, _purse_wait - 1)
+	_hud.power_panel.rest(int(purse.get("rest_ms", 0)))
+	_hud.power_panel.set_used(bool(purse.get("used", false)))
+	if _purse_wait > 0:
+		return
+	var carried := Array(purse["carried"])
+	if _progression.relics != int(purse["banked"]) or _progression.carried_relics != carried:
+		_progression.relics = int(purse["banked"])
+		_progression.carried_relics.assign(carried)
+		_progression.progression_changed.emit()
+
+
+func _use_power(kind: int, at: int = -1) -> void:
+	if not _powers or state != GameState.PLAYING or is_breaking():
+		return
+	if kind == MatchPowers.JUMP and at < 0:
+		_hud.pick_cluster()
+		return
+	_net.send_power(kind, UniverseManager.wrap_pos(_astronaut.position), _astronaut.velocity, at)
+
+
+func _on_jump_picked(cid: int) -> void:
+	if state != GameState.PLAYING:
+		return
+	if cid == _universe.current_cluster_id and _universe.is_in_cluster_ramp_zone(_astronaut.position):
+		_hud.show_callout(I18n.t("YOU ARE HERE"), Color(0.7, 0.85, 0.95))
+	elif bool(_universe.clusters[cid]["awakened"]) and _universe.can_warp_from(_astronaut.position):
+		_on_warp_to_cluster(cid) # a beacon of ours takes us there for nothing
+	else:
+		_use_power(MatchPowers.JUMP, cid)
+
+
+## A pilot's planets close enough to its ship for a wide guard.
+func _guarded_planets(slot: int, ship: Vector3) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	var here := UniverseManager.wrap_pos(ship)
+	for p in _universe.planets:
+		if int(p["owner"]) == slot and UniverseManager.wrapped_dist(here, p["pos"]) <= MatchPowers.GUARD_REACH:
+			out.append(int(p["id"]))
+	return out
+
+
+# Clear out: our ship flies out by itself if it is inside, and is then kept off.
+
+func _close_cluster(cid: int, slot: int, ms: int) -> void:
+	var c := _universe.clusters[cid]
+	_closed[cid] = {"until": GameClock.msec() + ms, "slot": slot}
+	_power_show.rim(cid, c["center"], UniverseManager.cluster_reach(c, _universe.planets), Factions.color_of(slot), ms / 1000.0)
+
+
+func _is_shut(cid: int) -> bool:
+	return _closed.has(cid) and int(_closed[cid]["slot"]) != Factions.me and GameClock.msec() < int(_closed[cid]["until"])
+
+
+func _on_clear_used(slot: int, info: Dictionary) -> void:
+	var cid := int(info["cid"])
+	var c := _universe.clusters[cid]
+	var at := Vector3(float(info["x"]), float(info["y"]), 0.0)
+	var reach := UniverseManager.cluster_reach(c, _universe.planets)
+	_close_cluster(cid, slot, int(info["ms"]))
+	_power_show.clear_out(at, c["center"], reach, Factions.color_of(slot))
+	var inside := UniverseManager.wrapped_dist(UniverseManager.wrap_pos(_astronaut.position), c["center"]) < reach
+	if inside:
+		_audio_manager.play_sfx("supernova")
+		_camera_rig.add_shake(0.6)
+	if slot == Factions.me:
+		_hud.show_callout(I18n.t("CLOSED FOR %d SECONDS") % int(int(info["ms"]) / 1000.0), Factions.color_of(slot), 2.0)
+	elif inside and not is_breaking():
+		_closed_said_ms = GameClock.msec()
+		_hud.show_banner(I18n.t("THROWN OUT!"), I18n.t("%s CLEARED THE CLUSTER") % _player_name(slot), Factions.color_of(slot), 1.8, true)
+
+
+func _keep_off(delta: float) -> void:
+	if is_breaking():
+		_thrown.clear()
+		return
+	if not _thrown.is_empty():
+		_thrown["t"] += delta / 0.7
+		var t := minf(float(_thrown["t"]), 1.0)
+		var way: Vector3 = _thrown["way"]
+		_astronaut.position = UniverseManager.wrap_pos((_thrown["from"] as Vector3) + way * (1.0 - (1.0 - t) * (1.0 - t)))
+		_astronaut.velocity = way.normalized() * 10.0
+		if t >= 1.0:
+			_thrown.clear()
+		return
+	for cid in _closed.keys():
+		if GameClock.msec() >= int(_closed[cid]["until"]):
+			_closed.erase(cid)
+			continue
+		if not _is_shut(cid):
+			continue
+		var c := _universe.clusters[cid]
+		var out := UniverseManager.shortest_delta(c["center"], UniverseManager.wrap_pos(_astronaut.position))
+		out.z = 0.0
+		var edge := UniverseManager.cluster_reach(c, _universe.planets) + 2.0
+		if out.length() >= edge:
+			continue
+		var dir := out.normalized() if out.length() > 0.5 else Vector3.UP
+		if edge - out.length() > 3.0:
+			_thrown = {"from": _astronaut.position, "way": dir * (edge + 4.0 - out.length()), "t": 0.0}
+		else:
+			_astronaut.position = UniverseManager.wrap_pos(_astronaut.position + dir * (edge - out.length()))
+			_astronaut.velocity += dir * maxf(0.0, 6.0 - _astronaut.velocity.dot(dir))
+		if GameClock.msec() - _closed_said_ms > 3000:
+			_closed_said_ms = GameClock.msec()
+			_hud.show_callout(I18n.t("CLOSED FOR %d SECONDS") % ceili((int(_closed[cid]["until"]) - GameClock.msec()) / 1000.0), Factions.color_of(int(_closed[cid]["slot"])), 1.6)
+
+
+# Conquest: ten seconds in which everyone knows.
+
+func _begin_conquest(cid: int, slot: int, ms: int) -> void:
+	var c := _universe.clusters[cid]
+	_conquests[cid] = {"slot": slot, "at_ms": GameClock.msec() + ms, "said": 0}
+	_power_show.rim(cid, c["center"], UniverseManager.cluster_reach(c, _universe.planets), Factions.color_of(slot), ms / 1000.0, true, c["beacon_pos"])
+	_show_alerts()
+
+
+func _end_conquest(cid: int) -> void:
+	_conquests.erase(cid)
+	_power_show.end_rim(cid, true)
+	_show_alerts()
+
+
+func _show_alerts() -> void:
+	var on := {}
+	for cid in _conquests:
+		on[cid] = Factions.color_of(int(_conquests[cid]["slot"]))
+	_hud.set_map_alerts(on)
+
+
+func _on_conquest_begun(slot: int, cid: int, ms: int) -> void:
+	_begin_conquest(cid, slot, ms)
+	_audio_manager.play_sfx("warning")
+	if slot != Factions.me:
+		_hud.show_banner(I18n.t("TOUCH THE BEACON!"), I18n.t("%s IS TAKING %s") % [_player_name(slot), str(_universe.clusters[cid]["name"]).to_upper()], Factions.color_of(slot), 2.4, true)
+
+
+func _on_conquest_stopped(slot: int, cid: int, by: int) -> void:
+	_end_conquest(cid)
+	if slot == Factions.me:
+		var why := I18n.t("%s TOUCHED THE BEACON") % _player_name(by) if by >= 0 else I18n.t("YOU LEFT THE CLUSTER")
+		_hud.show_banner(I18n.t("CONQUEST STOPPED"), why, Color(1.0, 0.7, 0.4), 1.8, true)
+		_audio_manager.play_sfx("lost")
+	else:
+		_hud.show_callout(I18n.t("CONQUEST STOPPED"), Color(0.55, 1.0, 0.66), 2.0)
+		if by == Factions.me:
+			_audio_manager.play_sfx("discover")
+
+
+func _count_conquest() -> void:
+	for cid in _conquests:
+		var q: Dictionary = _conquests[cid]
+		var left := ceili((int(q["at_ms"]) - GameClock.msec()) / 1000.0)
+		if int(q["slot"]) == Factions.me and left > 0 and left != int(q["said"]):
+			q["said"] = left
+			_hud.show_callout(I18n.t("CONQUEST: %d  •  STAY IN THE CLUSTER") % left, Factions.color_of(Factions.me), 1.1)
+
+
+func _on_guard_used(slot: int, secs: float) -> void:
+	_power_show.guard(slot, Factions.color_of(slot), secs)
+	if slot != Factions.me:
+		return
+	_audio_manager.play_sfx("beacon")
+	_hud.show_callout(I18n.t("WIDE GUARD: %d SECONDS") % int(secs), Factions.color_of(slot), 2.0)
+
+
+func _on_jump_used(slot: int, info: Dictionary) -> void:
+	var col := Factions.color_of(slot)
+	_power_show.jump(Vector3(float(info["x"]), float(info["y"]), 0.0), col)
+	if slot != Factions.me:
+		_power_show.jump(Vector3(float(info["tx"]), float(info["ty"]), 0.0), col)
+	elif not is_breaking():
+		var cid := int(info["cid"])
+		if cid == _waypoint_cid:
+			_set_waypoint(-1)
+		_land_in(cid, Vector3(float(info["tx"]), float(info["ty"]), 0.0))
+
+
+func _on_power_used(info: Dictionary) -> void:
+	if not _powers or state != GameState.PLAYING:
+		return
+	if info.has("no"):
+		var why := PowerPanel.words(str(info["no"]), _progression.carried_relics.size())
+		_hud.show_callout(why, Color(1.0, 0.7, 0.4), 1.6)
+		_audio_manager.play_sfx("empty")
+		return
+	var slot := int(info["slot"])
+	if int(info["kind"]) == MatchPowers.GUARD:
+		_on_guard_used(slot, float(info["ms"]) / 1000.0)
+		return
+	if int(info["kind"]) == MatchPowers.JUMP:
+		_on_jump_used(slot, info)
+		return
+	if int(info["kind"]) == MatchPowers.CLEAR:
+		_on_clear_used(slot, info)
+		return
+	if int(info["kind"]) == MatchPowers.CONQUEST and info.has("stopped"):
+		_on_conquest_stopped(slot, int(info["cid"]), int(info["stopped"]))
+		return
+	if int(info["kind"]) == MatchPowers.CONQUEST and int(info["ms"]) > 0:
+		_on_conquest_begun(slot, int(info["cid"]), int(info["ms"]))
+		return
+	var col := Factions.color_of(slot)
+	var at := Vector3(float(info["x"]), float(info["y"]), 0.0)
+	var ids: PackedInt32Array = info["planets"]
+	var far := _place_of(at).distance_to(_astronaut.global_position)
+	var mine := slot == Factions.me
+	if int(info["kind"]) == MatchPowers.NOVA and int(info.get("ms", 0)) > 0:
+		_power_show.nova_warning(at, ids, col, float(info["ms"]) / 1000.0)
+		var hits_me := Array(ids).any(func(pid: int) -> bool: return int(_universe.planets[pid]["owner"]) == Factions.me)
+		if mine:
+			_hud.show_callout(I18n.t("NOVA IN 3 SECONDS"), col, 2.6)
+		elif hits_me:
+			_hud.show_banner(I18n.t("GUARD YOUR PLANETS!"), I18n.t("%s STARTS A NOVA") % _player_name(slot), col, 1.6, true)
+		if mine or hits_me or far < 90.0:
+			_audio_manager.play_sfx("heat", 0.0, 1.0, _place_of(at))
+		return
+	# The planets themselves come right behind this message.
+	var had := {}
+	for pid in ids:
+		_power_planets[pid] = true
+		had[pid] = int(_universe.planets[pid]["owner"])
+	if int(info["kind"]) == MatchPowers.CONQUEST:
+		_end_conquest(int(info["cid"]))
+		if mine:
+			_conquered_ms = GameClock.msec()
+	if int(info["kind"]) == MatchPowers.WAVE:
+		_power_show.wave(at, ids, col)
+	else:
+		_power_show.nova_blast(at, ids, col)
+	if far < 90.0:
+		_camera_rig.add_shake(0.2 if int(info["kind"]) == MatchPowers.WAVE else 0.6)
+		_audio_manager.play_sfx("discover" if int(info["kind"]) == MatchPowers.WAVE else "supernova", 0.0, 1.0, _place_of(at))
+	get_tree().create_timer(0.5).timeout.connect(_sum_up_power.bind(slot, int(info["kind"]), had))
+
+
+## Half a second on, the server's word on each planet is in: what the power came to.
+func _sum_up_power(slot: int, kind: int, had: Dictionary) -> void:
+	var won := 0
+	var lost := 0
+	for pid in had:
+		_power_planets.erase(pid)
+		if _powers and int(_universe.planets[pid]["owner"]) == slot and int(had[pid]) != slot:
+			won += 1
+			lost += int(int(had[pid]) == Factions.me)
+	if not _powers or state != GameState.PLAYING:
+		return
+	var what := I18n.t(str(MatchPowers.LIST[kind]["title"]))
+	if slot == Factions.me and kind == MatchPowers.CONQUEST:
+		return # the capture banner says it
+	if slot == Factions.me:
+		_hud.show_callout(I18n.t("%s  •  +%d PLANETS") % [what, won], Factions.color_of(slot), 2.0)
+	elif kind == MatchPowers.CONQUEST:
+		pass
+	elif lost > 0:
+		_audio_manager.play_sfx("lost")
+		_hud.show_banner(I18n.t("-%d PLANETS") % lost, I18n.t("%s USED A NOVA") % _player_name(slot), Factions.color_of(slot), 1.6, true)
+
+
 func _live_scores() -> Array:
 	var rows: Array = []
 	for p in _match_players:
@@ -1818,6 +2228,7 @@ func _on_net_disconnected() -> void:
 func _restore_solo() -> void:
 	_end_break()
 	_in_match = false
+	_apply_powers({})
 	_hud.set_look_editable(true)
 	_match_seed = -1
 	Factions.me = Factions.PLAYER

@@ -28,6 +28,7 @@ signal mute_toggled
 signal volumes_changed(effects: float, atmosphere: float, save: bool)
 signal upgrade_requested(upgrade_key: String)
 signal warp_cluster_requested(cluster_id: int)
+signal jump_cluster_picked(cluster_id: int)
 signal friends_pressed
 signal hangar_pressed
 signal waypoint_requested(cluster_id: int)
@@ -124,6 +125,10 @@ var _look_buttons: Array[Button] = []
 var _upgrade_look_btn: Button
 var _upgrade_overlay: Control
 var _upgrade_relics_label: Label
+var _upgrade_carried_label: Label
+## In a match with powers the relic counter opens these; the upgrades are one tap further.
+var power_panel: PowerPanel
+var _powers_on := false
 var _upgrade_rows: Dictionary = {} # key -> { "pips": Label, "btn": Button }
 
 var _callout_timer: float = 0.0
@@ -258,6 +263,7 @@ func show_gameplay_hud() -> void:
 
 
 func close_overlays() -> void:
+	power_panel.visible = false
 	_set_map_expanded(false)
 	_upgrade_overlay.visible = false
 
@@ -361,6 +367,9 @@ func update_progression(prog: ProgressionManager) -> void:
 			_style_pill_button(_upgrades_btn, Color(0.64, 0.83, 0.95, 0.7), Color(0.10, 0.16, 0.20, 0.78), 1)
 	if _upgrade_relics_label:
 		_upgrade_relics_label.text = I18n.t("STAR RELICS AVAILABLE:  ✦ %d") % prog.relics
+		_upgrade_carried_label.visible = not prog.carried_relics.is_empty()
+		power_panel.set_purse(prog.relics, prog.carried_relics.size())
+		_upgrade_carried_label.text = I18n.t("On board:  ✧ %d.  Take them to a lit beacon to use them for upgrades.") % prog.carried_relics.size()
 
 	for key in _upgrade_rows.keys():
 		var row: Dictionary = _upgrade_rows[key]
@@ -846,9 +855,26 @@ func show_callout(text: String, color: Color, duration: float = 1.5) -> void:
 		return
 	_callout_label.text = text
 	_callout_label.add_theme_color_override("font_color", color)
+	var sides := _sides_for(_text_width(_callout_label))
+	_callout_label.offset_left = sides.x
+	_callout_label.offset_right = -sides.y
 	_callout_label.position.y = 236.0
 	_callout_label.modulate.a = 1.0
 	_callout_timer = duration
+
+
+func _text_width(l: Label) -> float:
+	return l.get_theme_font("font").get_multiline_string_size(l.text, HORIZONTAL_ALIGNMENT_LEFT, -1, l.get_theme_font_size("font_size")).x
+
+
+## Room to keep at the left and right of a message this wide: in the middle of the screen if it
+## fits beside a match's score list there, else in the middle of what the list leaves free.
+func _sides_for(width: float) -> Vector2:
+	var all := get_viewport().get_visible_rect().size.x
+	var list := match_hud.score_list_width() if match_hud else 0.0
+	if list <= 0.0 or (all + width) * 0.5 <= all - list - 16.0:
+		return Vector2(40.0, 40.0)
+	return Vector2(40.0 + SafeArea.side, list + 16.0)
 
 
 ## A big two-line title that pops in, holds, then fades (cluster captures). raised: higher up,
@@ -862,6 +888,11 @@ func show_banner(title: String, subtitle: String, color: Color, hold: float = 2.
 	_banner_sub.add_theme_color_override("font_color", color.lerp(Color.WHITE, 0.55))
 	if _banner_tween:
 		_banner_tween.kill()
+	var sides := _sides_for(maxf(_text_width(_banner_title), _text_width(_banner_sub)))
+	var half := get_viewport().get_visible_rect().size.x * 0.5
+	_banner.offset_left = maxf(-560.0, sides.x - half) if sides.y <= 40.0 else sides.x - half
+	_banner.offset_right = minf(560.0, half - sides.y)
+	_banner.pivot_offset.x = (_banner.offset_right - _banner.offset_left) * 0.5
 	_banner.scale = Vector2(0.35, 0.35)
 	_banner.modulate.a = 0.0
 	_banner_tween = create_tween()
@@ -913,6 +944,8 @@ func _set_map_expanded(expanded: bool) -> void:
 		_map_opened_ms = GameClock.msec()
 		_backdrop_down = false
 	_minimap.is_expanded = expanded
+	_minimap.picking = false
+	_map_title_label.text = I18n.k("STAR MAP — DRAG, PINCH TO ZOOM  •  TAP A CLUSTER: WAYPOINT\nGOLD ●: WARP (FROM AN AWAKENED CLUSTER)  •  TAP OUTSIDE TO CLOSE")
 	_map_backdrop.visible = expanded
 	_map_title_label.visible = expanded
 	if expanded:
@@ -930,6 +963,32 @@ func _set_map_expanded(expanded: bool) -> void:
 		_minimap.offset_top = 16
 		_minimap.offset_right = 18 + (136 if _compact else 176)
 		_minimap.offset_bottom = 16 + (136 if _compact else 176)
+
+
+func set_map_alerts(alerts: Dictionary) -> void:
+	_minimap.alerts = alerts
+
+
+## The star map, to say where a map jump goes.
+func pick_cluster() -> void:
+	_set_map_expanded(true)
+	_minimap.picking = true
+	_map_title_label.text = I18n.k("TAP THE CLUSTER TO JUMP TO\nTAP OUTSIDE TO CANCEL")
+
+
+func set_powers(on: bool) -> void:
+	_powers_on = on
+	power_panel.visible = false
+
+
+func _on_relic_counter() -> void:
+	if not _powers_on:
+		_toggle_upgrade_drawer()
+	elif power_panel.visible:
+		power_panel.visible = false
+	else:
+		_set_map_expanded(false)
+		power_panel.open()
 
 
 func _toggle_upgrade_drawer() -> void:
@@ -995,7 +1054,6 @@ func _build_ui() -> void:
 	_gameplay_hud.add_child(_map_backdrop)
 
 	_map_title_label = Label.new()
-	_map_title_label.text = I18n.k("STAR MAP — DRAG, PINCH TO ZOOM  •  TAP A CLUSTER: WAYPOINT\nGOLD ●: WARP (FROM AN AWAKENED CLUSTER)  •  TAP OUTSIDE TO CLOSE")
 	_map_title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_map_title_label.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	_map_title_label.offset_left = -620
@@ -1013,6 +1071,9 @@ func _build_ui() -> void:
 		_set_map_expanded(false)
 		warp_cluster_requested.emit(cid)
 	)
+	_minimap.cluster_picked.connect(func(cid: int) -> void:
+		_set_map_expanded(false)
+		jump_cluster_picked.emit(cid))
 	_minimap.waypoint_requested.connect(func(cid: int) -> void:
 		_set_map_expanded(false)
 		waypoint_requested.emit(cid)
@@ -1244,7 +1305,7 @@ func _build_ui() -> void:
 	_upgrades_btn.custom_minimum_size = Vector2(150, 60)
 	_upgrades_btn.focus_mode = Control.FOCUS_NONE
 	_upgrades_btn.add_theme_font_size_override("font_size", font_px(18))
-	_upgrades_btn.pressed.connect(_toggle_upgrade_drawer)
+	_upgrades_btn.pressed.connect(_on_relic_counter)
 	top_right.add_child(_upgrades_btn)
 
 	_follow_btn = Button.new()
@@ -1403,8 +1464,8 @@ func _build_ui() -> void:
 	uvbox.set_anchors_preset(Control.PRESET_FULL_RECT)
 	uvbox.offset_left = 28
 	uvbox.offset_right = -28
-	uvbox.offset_top = 20
-	uvbox.offset_bottom = -20
+	uvbox.offset_top = 16
+	uvbox.offset_bottom = -16
 	uvbox.add_theme_constant_override("separation", 10)
 	u_card.add_child(uvbox)
 
@@ -1442,6 +1503,13 @@ func _build_ui() -> void:
 	_upgrade_relics_label.add_theme_font_size_override("font_size", font_px(15))
 	_upgrade_relics_label.add_theme_color_override("font_color", Color(1.0, 0.56, 0.9))
 	uvbox.add_child(_upgrade_relics_label)
+	# The counter's hollow stars: why they cannot be spent yet.
+	_upgrade_carried_label = Label.new()
+	_upgrade_carried_label.visible = false
+	_upgrade_carried_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_upgrade_carried_label.add_theme_font_size_override("font_size", font_px(15))
+	_upgrade_carried_label.add_theme_color_override("font_color", Color(1.0, 0.94, 0.78))
+	uvbox.add_child(_upgrade_carried_label)
 
 	var ordered_keys: Array[String] = ["fuel_tank", "jet_thruster", "starlight_brush", "aegis_hull"]
 	for key in ordered_keys:
@@ -1468,6 +1536,7 @@ func _build_ui() -> void:
 		var lbox := VBoxContainer.new()
 		lbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		lbox.alignment = BoxContainer.ALIGNMENT_CENTER
+		lbox.add_theme_constant_override("separation", -4)
 		rhbox.add_child(lbox)
 
 		var name_lbl := Label.new()
@@ -1480,6 +1549,7 @@ func _build_ui() -> void:
 		desc_lbl.text = str(info["desc"])
 		desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		desc_lbl.add_theme_font_size_override("font_size", font_px(15))
+		desc_lbl.add_theme_constant_override("line_spacing", -4)
 		desc_lbl.add_theme_color_override("font_color", Color(0.76, 0.89, 0.96, 0.88))
 		lbox.add_child(desc_lbl)
 
@@ -1500,6 +1570,11 @@ func _build_ui() -> void:
 		rhbox.add_child(buy_btn)
 
 		_upgrade_rows[key] = {"pips": pips_lbl, "btn": buy_btn}
+
+	power_panel = PowerPanel.new()
+	root.add_child(power_panel)
+	power_panel.build()
+	power_panel.upgrades_pressed.connect(_toggle_upgrade_drawer)
 
 	# --- TITLE OVERLAY ---
 	# No card: the universe shows behind the menu. The name top left, the language and
@@ -1846,6 +1921,9 @@ func close_top_overlay() -> bool:
 		return true
 	if how_to.is_open():
 		how_to.close()
+		return true
+	if power_panel.visible:
+		power_panel.visible = false
 		return true
 	if _upgrade_overlay.visible:
 		_upgrade_overlay.visible = false

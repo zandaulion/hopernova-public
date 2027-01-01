@@ -183,7 +183,9 @@ ship does not have to land on the line:
   room; rude-sounding ones are left out. Others type it in to join. The host picks the
   settings and starts. Everyone gets the same new universe, each starting in a different
   cluster, as far apart as possible.
-- **Match settings** (host only; the others see a summary line):
+- **Match settings** (host only; the others see a summary line). A new game starts with what
+  this player last chose on this device (`user://player.cfg`); the first time with MOST
+  PLANETS, SMALL, 10 minutes, late join, powers, 10 pilots and NORMAL AI pilots:
   - *Goal:* MOST CLUSTERS when the clock runs out, FIRST TO N clusters (3, 5 or 8; tap the
     button again to change N; the clock still ends it), or MOST PLANETS when the clock runs
     out. Ties go to the other count. Holding every cluster ends any match.
@@ -201,11 +203,37 @@ ship does not have to land on the line:
   - *Match:* 5, 10 or 15 minutes, on the same row as *Late join*.
   - *Late join:* on, people can join a match that is running and start in a free cluster;
     off, they are told the game has started. Phones that dropped out always get back in.
+  - *Powers:* on or off; see *Powers* below. They need every phone in the room to know them
+    (`_xs_caps`, level 4): with an older one in the lobby they stay off, and the lobby says so;
+    an older phone can't join a running match that has them.
   - *Pilots:* 2–10 ships in the match, people and AI together. It caps the people in the
     room, and the AI pilots take the spots left free when the match starts.
   - Phones send the settings as a dictionary (`_xs_settings`, `_xs_start`). Phones from
     before these settings still send an AI count (`_sv_settings`, `_sv_start`): their rooms
     get that many AI pilots, no cap on people, and the default goal and size.
+- **Powers** (`scripts/net/match_powers.gd`; the server decides everything):
+  - *Relics are shared:* the first ship to touch one has it. 2 minutes after it is banked it
+    is back, at a new spot in the same cluster. If the ship that carries it breaks, it is
+    back where it was at once. A crowded universe gets extra ones (1.5 per pilot at least).
+  - *Banked relics pay* for powers as well as for upgrades. The relic counter opens the power
+    buttons, with the upgrades one tap further. The match goes on meanwhile.
+  - *Colour wave* (1 relic): the 4 nearest free planets become yours.
+  - *Nova* (3 relics): everyone is warned for 3 seconds, then the 10 nearest planets within
+    32 m become yours, rivals' too. A planet whose owner defends it is spared.
+  - *Wide guard* (2): for 45 seconds you defend every planet of yours within 25 m of your ship,
+    not just the one you are on. The ring goes with the ship, the covered planets wear a
+    shield that everyone sees, and both blink for the last 5 seconds.
+  - *Map jump* (2): opens the star map; a tap on any cluster lands you on a calm planet at its
+    near edge. A cluster you could warp to for free is a free warp instead.
+  - *Clear out* (5): throws every rival out of the cluster you are in and shuts it to them for
+    15 seconds. They can't fly back in, nor take its planets, beacon or relics.
+  - *Conquest* (10, once a match for each pilot): after 10 seconds every planet and the beacon
+    of the cluster are yours, defended or not. Everyone is told, and the map shows where. It
+    stops if you leave the cluster or a rival touches the beacon (comes within 7 m); then 5
+    relics come back, but the one conquest is used.
+  - A power that can't be used is dim: its price shows what you have of it ("✦ 1/3") or the
+    seconds left, and a tap on it says what to do.
+  - 8 seconds between two powers of one pilot. AI pilots use them too, EASY ones rarely.
 - **AI pilots:** the host's pilots number sets how many, and the host also sets how good
   they are (EASY, NORMAL, HARD). When the match starts they take the free spots, never more
   than 10 ships in all.
@@ -328,10 +356,15 @@ ship does not have to land on the line:
   - **Banking:** awaken a beacon, or touch one that is already awake, to bank the relics
     you are carrying. That also repairs your hull and sets your respawn point. Awakening
     a beacon also fills half of your fuel tank.
+  - **Counter:** ✦ are banked, ✧ are carried. Its heart beats (a swell, a pink glow and
+    a spreading ring) while any are on board. Tapping it opens the ship upgrades, where a
+    line says how many are on board and that a lit beacon makes them usable.
   - **Spending:** banked relics buy upgrades (Fuel Tank, Jet Thruster, Starlight Brush and
     Aegis Shield, levels 0–5).
 - **Warping:** you can only warp between awakened clusters from inside an awakened cluster,
   and a warp does not refill fuel.
+  **Hint:** lighting your second beacon says that warp is open, and the clusters you can warp
+  to from where you are pulse on the map.
 - **Saves:** progress is saved to `user://hopernova_universe.json`, and saves are versioned.
   - **Generator change:** if the generator changes, an old save gets a new universe and
     keeps its relics and upgrades.

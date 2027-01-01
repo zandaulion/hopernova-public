@@ -76,6 +76,12 @@ func _process(_d: float) -> bool:
 		check(prog.carried_relics.size() == 1 and hud._upgrades_btn.text == "✦ 0", "a relic is carried at once; the counter waits")
 		lights._process(1.0)
 		check(hud._upgrades_btn.text == "✦ 0  ✧ 1", "then shows a hollow star (%s)" % hud._upgrades_btn.text)
+		lights._pop.kill()
+		var most := 1.0
+		for i in 30:
+			lights._process(0.05)
+			most = maxf(most, hud._upgrades_btn.scale.x)
+		check(most > 1.05, "its counter beats while a relic is on board (%.2f)" % most)
 		gm._on_relic_collected(4, Vector3.ZERO)
 		lights._process(1.0)
 		prog.bank_carried_relics()
@@ -96,5 +102,8 @@ func _process(_d: float) -> bool:
 		check(hud._upgrades_btn.text == "✦ 3" and lights._falling.size() == 1, "a broken hull drops the carried one")
 		lights._process(2.0)
 		check(lights._falling.is_empty() and lights._lights.is_empty(), "and nothing is left over")
+		lights._pop.kill()
+		lights._process(0.3)
+		check(hud._upgrades_btn.scale == Vector2.ONE, "with none on board the counter rests")
 		done()
 	return false

@@ -34,6 +34,8 @@ var pilot_name: String = ""
 ## The ship flown (a ShipCatalog id) and its colour (an index into Factions.COLORS).
 var ship: String = ShipCatalog.DEFAULT
 var color: int = 0
+## The match settings last chosen here as a host (MatchHud.settings).
+var match_settings: Dictionary = {}
 var last_room: String = ""
 var last_room_unix: int = 0
 const LAST_ROOM_FRESH_S := 15 * 60
@@ -75,6 +77,8 @@ static func load_or_create() -> PlayerIdentity:
 		me.last_room = str(cfg.get_value("pilot", "last_room", ""))
 		me.last_room_unix = int(cfg.get_value("pilot", "last_room_unix", 0))
 		me.ship = str(cfg.get_value("pilot", "ship", ShipCatalog.DEFAULT))
+		var chosen: Variant = cfg.get_value("match", "settings", {})
+		me.match_settings = chosen if chosen is Dictionary else {}
 		me.color = int(cfg.get_value("pilot", "color", 0))
 	if not ShipCatalog.is_known(me.ship):
 		me.ship = ShipCatalog.DEFAULT
@@ -107,6 +111,8 @@ func save() -> void:
 	cfg.set_value("pilot", "last_room_unix", last_room_unix)
 	cfg.set_value("pilot", "ship", ship)
 	cfg.set_value("pilot", "color", color)
+	if not match_settings.is_empty():
+		cfg.set_value("match", "settings", match_settings)
 	cfg.save(PATH)
 
 

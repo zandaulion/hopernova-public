@@ -6,7 +6,7 @@ extends Control
 
 signal host_pressed
 signal join_pressed(code: String)
-## settings: {duration_s, pilots, ai_skill, goal, race_target, size, late_join}
+## settings: {duration_s, pilots, ai_skill, goal, race_target, size, late_join, powers}
 signal start_pressed(settings: Dictionary)
 ## The host changed a lobby setting (sent on so the others see it).
 signal settings_changed(settings: Dictionary)
@@ -51,8 +51,11 @@ var _humans: int = 1
 var _ai_skill: int = 1
 var _goal: String = "planets"
 var _race_target: int = 5
-var _size: int = UniverseManager.SIZE_MICRO
+var _size: int = UniverseManager.SIZE_SMALL
 var _late_join: bool = true
+var _powers: bool = true
+var _powers_ok: bool = true # false: someone here has an app from before powers
+var _powers_btn: Button
 var _goal_row: HBoxContainer
 var _goal_btns: Dictionary = {}
 var _size_row: HBoxContainer
@@ -509,6 +512,8 @@ func update_lobby(players: Array, host_slot: int, my_slot: int, settings: Dictio
 	_race_target = int(settings.get("race_target", _race_target))
 	_size = int(settings.get("size", _size))
 	_late_join = bool(settings.get("late_join", _late_join))
+	_powers = bool(settings.get("powers", false))
+	_powers_ok = bool(settings.get("powers_ok", false))
 	var humans := 0
 	for p in players:
 		if not bool(p.get("ai", false)):
@@ -525,6 +530,8 @@ func update_lobby(players: Array, host_slot: int, my_slot: int, settings: Dictio
 	_start_btn.visible = _is_host
 	_start_btn.disabled = players.size() < 1
 	_lobby_hint.text = I18n.t("PRESS START WHEN EVERYONE IS IN") if _is_host else I18n.t("WAITING FOR THE HOST TO START…")
+	if _powers and not _powers_ok:
+		_lobby_hint.text = I18n.t("NO POWERS: SOMEONE HERE HAS AN OLDER HOPERNOVA")
 	_refresh_duration_buttons()
 
 
@@ -709,6 +716,13 @@ func _build_lobby() -> void:
 		_refresh_duration_buttons()
 		_settings_changed())
 	_duration_row.add_child(_late_btn)
+	_powers_btn = MenuKit.segment("", 13)
+	_powers_btn.size_flags_stretch_ratio = 1.6
+	_powers_btn.pressed.connect(func() -> void:
+		_powers = not _powers
+		_refresh_duration_buttons()
+		_settings_changed())
+	_duration_row.add_child(_powers_btn)
 
 	# Pilots in the match (people + AI; AI fill the free spots at start), and how good the AI are.
 	var pilots_parent := _setting_row(rows, I18n.k("PILOTS:"), true)
@@ -808,7 +822,18 @@ func _settings_changed() -> void:
 ## What the host has picked, as the server wants it.
 func settings() -> Dictionary:
 	return {"duration_s": _duration_s, "pilots": _pilots, "ai_skill": _ai_skill, "goal": _goal,
-		"race_target": _race_target, "size": _size, "late_join": _late_join}
+		"race_target": _race_target, "size": _size, "late_join": _late_join, "powers": _powers}
+
+
+## The settings a new game starts with: the last ones this player chose, over the usual ones.
+## Whatever is not in `saved`, or is of the wrong kind, is as usual.
+static func starting_settings(saved: Dictionary) -> Dictionary:
+	var out := {"duration_s": 600, "pilots": Factions.MAX, "ai_skill": 1, "goal": "planets",
+		"race_target": 5, "size": UniverseManager.SIZE_SMALL, "late_join": true, "powers": true}
+	for key in out:
+		if saved.has(key) and typeof(saved[key]) == typeof(out[key]):
+			out[key] = saved[key]
+	return out
 
 
 ## A micro universe has only 2 clusters, so FIRST TO N is at most 2 there (as the server plays it).
@@ -830,7 +855,8 @@ func settings_summary() -> String:
 		I18n.t("UNIVERSE:") + " " + I18n.t(UniverseManager.SIZE_NAMES[clampi(_size, 0, UniverseManager.SIZE_NAMES.size() - 1)]),
 		I18n.t("%d MIN") % (_duration_s / 60),
 		I18n.t("PILOTS:") + " %d" % _pilots,
-		I18n.t("LATE JOIN: ON") if _late_join else I18n.t("LATE JOIN: OFF")]
+		I18n.t("LATE JOIN: ON") if _late_join else I18n.t("LATE JOIN: OFF"),
+		I18n.t("POWERS: ON") if _powers and _powers_ok else I18n.t("POWERS: OFF")]
 	# Each item stays on one line; the line breaks only between them.
 	for i in range(parts.size()):
 		parts[i] = parts[i].replace(" ", "\u00a0")
@@ -850,6 +876,9 @@ func _refresh_duration_buttons() -> void:
 	if _late_btn:
 		_late_btn.text = I18n.t("LATE JOIN: ON") if _late_join else I18n.t("LATE JOIN: OFF")
 		_segment(_late_btn, _late_join, ro)
+		var on := _powers and _powers_ok
+		_powers_btn.text = I18n.t("POWERS: ON") if on else I18n.t("POWERS: OFF")
+		_segment(_powers_btn, on, ro or not _powers_ok)
 	for i in range(_ai_skill_btns.size()):
 		_segment(_ai_skill_btns[i], i == _ai_skill, ro)
 	for d in _duration_btns.keys():
@@ -866,6 +895,13 @@ func _segment(b: Button, on: bool, readonly: bool) -> void:
 
 
 # --- During the match ----------------------------------------------------------------
+
+## From the right edge of the screen to where the names begin; 0 when they don't show.
+func score_list_width() -> float:
+	if _bar == null or not _bar.is_visible_in_tree():
+		return 0.0
+	return get_viewport().get_visible_rect().size.x - _score_box.get_global_rect().position.x
+
 
 func show_match_bar(remaining_ms: int) -> void:
 	hide_all()

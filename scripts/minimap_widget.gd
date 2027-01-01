@@ -14,6 +14,7 @@ extends Control
 signal map_tapped_toggle
 signal warp_to_cluster_requested(cluster_id: int)
 signal waypoint_requested(cluster_id: int)
+signal cluster_picked(cluster_id: int)
 
 ## How many metres the compact radar spans, side to side.
 const COMPACT_SPAN := 340.0
@@ -34,6 +35,12 @@ var is_expanded: bool = false
 ## Returns [{slot, pos}] for the other players (empty in solo).
 var rival_source: Callable
 var waypoint_cid: int = -1
+## A map jump: the next tap on a cluster says where to.
+var picking := false
+## Clusters a conquest is going on in: id -> the colour of who takes it.
+var alerts: Dictionary = {}
+const PICK_COL := Color(1.0, 0.56, 0.9)
+const WARP_COL := Color(1.0, 0.86, 0.38)
 ## Where a broken hull takes you back to (INF: nowhere yet): marked with a small house.
 var home_pos := Vector3.INF
 ## The trip back after a hull break: from, the way it goes, and how far along it is (0..1).
@@ -197,6 +204,9 @@ func _on_tap(pos: Vector2) -> void:
 	var cid := _hit_test_cluster(pos)
 	if cid == -1:
 		return # empty space: nothing (the backdrop outside the map closes it)
+	if picking:
+		cluster_picked.emit(cid)
+		return
 	if bool(_universe.clusters[cid]["awakened"]) and cid != _universe.current_cluster_id:
 		warp_to_cluster_requested.emit(cid)
 	else:
@@ -416,6 +426,7 @@ func _draw() -> void:
 	if _trip_from.is_finite():
 		_draw_trip()
 	else:
+		_draw_ways()
 		_draw_waypoint()
 		_draw_view_rect()
 		_draw_rivals(font)
@@ -638,6 +649,34 @@ func _draw_rivals(font: Font) -> void:
 			var nfs := HUDController.font_px(11)
 			draw_string_outline(font, pt + Vector2(7.0, -5.0), nm, HORIZONTAL_ALIGNMENT_LEFT, -1, nfs, 4, Color(0.01, 0.03, 0.05, 0.9))
 			draw_string(font, pt + Vector2(7.0, -5.0), nm, HORIZONTAL_ALIGNMENT_LEFT, -1, nfs, col)
+
+
+## Where a tap takes you at once: rings that spread from every cluster a jump can go to, or
+## (with two lit beacons) from those you can warp to for free from here.
+func _draw_ways() -> void:
+	for cid in alerts:
+		var ac := _universe.clusters[int(cid)]
+		var ap := _to_map(ac["center"] as Vector3)
+		if _inner().has_point(ap):
+			var ar := maxf(float(ac["radius"]) * px_per_m(), 4.5)
+			draw_circle(ap, ar, Color(alerts[cid], 0.2 + 0.2 * sin(_t * 9.0)))
+			draw_arc(ap, ar + 3.0, 0.0, TAU, 36, alerts[cid], 3.5)
+	var warp := _universe.can_warp_from(_ship_world())
+	if not picking and not warp:
+		return
+	var col := PICK_COL if picking else WARP_COL
+	var t := fposmod(_t * 0.8, 1.0)
+	for c in _universe.clusters:
+		if int(c["id"]) == _universe.current_cluster_id and (warp or _universe.is_in_cluster_ramp_zone(_ship_world())):
+			continue
+		if not picking and not bool(c["awakened"]):
+			continue
+		var pt := _to_map(c["center"] as Vector3)
+		if _inner().has_point(pt):
+			var r := maxf(float(c["radius"]) * px_per_m(), 4.5)
+			draw_circle(pt, r, Color(col, 0.16 + 0.1 * sin(_t * 5.0)))
+			draw_arc(pt, r + 2.0, 0.0, TAU, 36, Color(col, 0.9), 2.4)
+			draw_arc(pt, r + 3.0 + 14.0 * t, 0.0, TAU, 36, Color(col, 1.0 - t), 4.0)
 
 
 func _draw_waypoint() -> void:

@@ -2,7 +2,7 @@ extends "res://tests/test_case.gd"
 
 # The redesigned menus fit the smallest layout (1280×720) in every language: the title's
 # bottom-right column, How to play, the friends screen, the letter pad and the lobby (4 and 10 pilots,
-# host and guest). Measured from minimum sizes, so it runs headless.
+# host and guest) and the upgrades panel. Measured from minimum sizes, so it runs headless.
 
 var frame := 0
 var li := 0
@@ -59,7 +59,7 @@ func _process(_d: float) -> bool:
 	match step:
 		0:
 			# A headless window is 1280 square: hold each screen to a 1280x720 phone.
-			for bd in [hud._title_overlay, mh._menu, mh._pad, mh._lobby, hud.how_to]:
+			for bd in [hud._title_overlay, hud._upgrade_overlay, mh._menu, mh._pad, mh._lobby, hud.how_to]:
 				(bd as Control).set_anchors_preset(Control.PRESET_TOP_LEFT)
 				(bd as Control).size = Vector2(1280, 720)
 			I18n.set_language(langs[li])
@@ -97,6 +97,16 @@ func _process(_d: float) -> bool:
 		7:
 			inside(mh._lobby, "lobby 10 guest")
 			mh.hide_all()
+			var prog = main.get_node("GameManager")._progression
+			prog.carried_relics.assign([1, 2, 3])
+			hud.update_progression(prog)
+			hud._toggle_upgrade_drawer()
+		8:
+			var lbl: Label = hud._upgrade_carried_label
+			var box: Control = lbl.get_parent()
+			check(lbl.is_visible_in_tree() and lbl.text.contains("✧ 3"), "%s: the upgrades panel says 3 relics are on board" % langs[li])
+			check(box.get_combined_minimum_size().y <= box.get_parent_control().size.y - 32.0, "%s: upgrades fit their card (%.0f, line %.0f)" % [langs[li], box.get_combined_minimum_size().y, lbl.size.y])
+			hud._upgrade_overlay.visible = false
 			li += 1
 			step = -1
 	step += 1
