@@ -97,11 +97,15 @@ own again.
 
 A host can open a game to everyone. It is then in the list on PLAY WITH FRIENDS and in the
 server's `live.json` (which the official website shows), with its code. Every game starts for
-friends only. Changes count at once, also for games already open.
+friends only, unless `usual_open` is on too: then a new game is open, and the one who starts it
+can still choose FRIENDS ONLY. That suits a home, a class or a club; on a server the whole internet
+can reach, strangers can join. `OPEN_GAMES=yes` in `server/.env` switches both on (this file and
+`--set` go before it). Changes count at once, also for games already open.
 
 | Setting | Usual | Allowed | What it is |
 |---|---|---|---|
 | `open_games` | false | true, false | Hosts can let everyone join, and the games are listed (false: only by code) |
+| `usual_open` | false | true, false | New games: open to everyone, unless the host says friends only (needs `open_games`) |
 | `open_games_shown` | 4 | 1 to 20 | The most in the list |
 | `open_games_again_s` | 15 | 5 to 120 | Seconds until a phone asks for the list again |
 | `open_games_left_s` | 60 | 0 to 900 | A match with less time left than this is not listed |

@@ -61,7 +61,7 @@ func _tune(path: String, sets: Array[String], list: bool) -> void:
 		print("NOT CHANGED  " + wrong)
 		get_tree().quit(1)
 		return
-	var tuning := MatchTuning.from_values(values)
+	var tuning := MatchTuning.from_values(MatchTuning.with_machine(values, MatchTuning.machine_opens_all()))
 	for line in tuning.problems:
 		print("LEFT OUT  " + line)
 	if list:

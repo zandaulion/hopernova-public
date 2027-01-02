@@ -75,6 +75,8 @@ const CAPS_POWERS := 4
 const CAPS_TUNING := 5
 ## From here on a game says which running copy of itself it is (on_run).
 const CAPS_RUN := 7
+## The first that can open a game and close it again.
+const CAPS_OPEN := 6
 ## Connection -> {run, back}: which running copy of the game it is (a browser can have one in
 ## each tab, all with the same device id), and whether its next hello is an automatic return.
 var _runs: Dictionary = {}
@@ -92,7 +94,7 @@ var _rng := RandomNumberGenerator.new()
 ## whenever a game opens or starts.
 var tuning_path: String = ""
 var _tuning := MatchTuning.new()
-var _tuning_text: String = ""
+var _tuning_text: String = "not read yet"
 ## Testing only (server flag --test-duration=N): every match lasts N seconds.
 var duration_override: int = 0
 
@@ -396,11 +398,16 @@ func _pass_host(room: Room) -> void:
 			return
 
 
-## A game is open because its host said so: a new host decides anew.
+## A game is open because its host said so: a new host decides anew. Where games are usually
+## open (usual_open), an open one stays open, if the new host's phone can show and change that.
 func _set_host(room: Room, slot: int) -> void:
 	if room.host_slot != slot:
 		room.host_slot = slot
-		room.open = false
+		room.open = room.open and _usually_open() and int(room.players[slot].get("caps", 0)) >= CAPS_OPEN
+
+
+func _usually_open() -> bool:
+	return tuning().yes("open_games") and tuning().yes("usual_open")
 
 
 ## The host opens the game to everyone, or closes it again, at any time.
@@ -479,7 +486,7 @@ func on_games(peer: int) -> void:
 	guard.ensure(peer)
 	if guard.can_ask_games(peer):
 		_net.rpc_id(peer, "_zb_games", {"on": tuning().yes("open_games"), "games": open_games(),
-			"again_s": tuning().count("open_games_again_s")})
+			"usual": _usually_open(), "again_s": tuning().count("open_games_again_s")})
 
 
 ## The host changed the match settings in the lobby: everyone sees them. This is the old
@@ -574,7 +581,7 @@ func tuning() -> MatchTuning:
 	if values == null:
 		log_line("tuning: the file cannot be read (a comma, quote or bracket is wrong); the numbers stay as they were")
 		return _tuning
-	_tuning = MatchTuning.from_values(values)
+	_tuning = MatchTuning.from_values(MatchTuning.with_machine(values, MatchTuning.machine_opens_all()))
 	for wrong in _tuning.problems:
 		log_line("tuning: left out, %s" % wrong)
 	log_line("tuning: new matches have %s" % (str(_tuning.changed()) if not _tuning.changed().is_empty() else "the usual numbers"))

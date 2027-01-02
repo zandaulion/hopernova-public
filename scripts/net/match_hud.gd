@@ -52,6 +52,8 @@ var _who_menu: Dictionary = {} # the three places with FRIENDS ONLY / OPEN TO EV
 var _who_lobby: Dictionary = {}
 var _who_people: Dictionary = {}
 var _open_wanted := false
+var _open_usual := false # what the server would have a new game start with
+var _open_chosen := false # the player tapped one of the two
 var _open := false
 var _open_ok := false
 
@@ -166,9 +168,18 @@ func show_menu(pilot_name: String, status: String = "") -> void:
 	_name_label.text = I18n.t("YOU ARE  %s") % pilot_name
 	set_status(status)
 	set_busy(false)
-	_open_wanted = false # every game starts for friends only
-	_show_who(_who_menu, false, true)
+	# A game starts for friends only, except where the server says otherwise (a home network's).
+	_open_chosen = false
+	_set_usual_open(_open_usual)
 	_games_wait = 0.3 # an invite link goes first
+
+
+## The server's usual choice, until the player makes one. The screen shows it before START!.
+func _set_usual_open(on: bool) -> void:
+	_open_usual = on
+	if not _open_chosen:
+		_open_wanted = on
+		_show_who(_who_menu, on, true)
 
 
 func is_menu_open() -> bool:
@@ -264,6 +275,7 @@ func _build_menu() -> void:
 	hcol.add_child(hgap)
 	_who_menu = _who_row(func(on: bool) -> void:
 		_open_wanted = on
+		_open_chosen = true
 		_show_who(_who_menu, on, true))
 	hcol.add_child(_who_menu["box"])
 	_host_btn = MenuKit.solid(I18n.k("START!"), Vector2(0, 88), 28)
@@ -348,6 +360,7 @@ func show_games(info: Dictionary) -> void:
 	_games_wait = _games_again
 	if info.has("on"):
 		_games_on = bool(info["on"])
+		_set_usual_open(_games_on and bool(info.get("usual", false)))
 		_games_again = clampf(float(info.get("again_s", 15)), 5.0, 600.0)
 		_games_wait = _games_again
 		for c in _games_list.get_children():

@@ -60,6 +60,7 @@ const RULES: Dictionary = {
 	"usual_powers": {"is": true, "one_of": [true, false], "what": "New games: powers"},
 
 	"open_games": {"is": false, "one_of": [true, false], "what": "Open games: hosts can let everyone join, and the games are listed (false: only by code)"},
+	"usual_open": {"is": false, "one_of": [true, false], "what": "New games: open to everyone, unless the host says friends only (needs open_games)"},
 	"open_games_shown": {"is": 4, "from": 1, "to": 20, "what": "Open games: the most in the list"},
 	"open_games_again_s": {"is": 15, "from": 5, "to": 120, "what": "Open games: seconds until a phone asks for the list again"},
 	"open_games_left_s": {"is": 60, "from": 0, "to": 900, "what": "Open games: a match with less time left than this is not listed"},
@@ -247,6 +248,16 @@ static func read_text(path: String) -> String:
 		return ""
 	var f := FileAccess.open(path, FileAccess.READ)
 	return f.get_buffer(mini(f.get_length(), FILE_MAX)).get_string_from_utf8() if f else ""
+
+
+## The values of the file with what the machine's settings say. OPEN_GAMES=yes (server/setup.sh
+## writes it, for a home network) is open_games and usual_open; the file goes before it.
+static func with_machine(values: Dictionary, open_all: bool) -> Dictionary:
+	return {"open_games": true, "usual_open": true}.merged(values, true) if open_all else values
+
+
+static func machine_opens_all() -> bool:
+	return OS.get_environment("OPEN_GAMES") == "yes"
 
 
 ## Changes the file for the command line: sets are "key=value", "key=usual" takes one out.

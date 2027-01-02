@@ -70,8 +70,9 @@ tail -n 15 ~/setup.log
 - `tunnel`: the person makes the tunnel and its public hostname (service `http://web:8080`) in
   Cloudflare's dashboard, then runs `./setup.sh` themselves and pastes the token at its prompt.
 - `proxy`: examples for Caddy and nginx are in the guide. WebSockets and `X-Forwarded-For` matter.
-- `lan`: no `--domain`. Tell the person to reserve the machine's address in the router, and open
-  TCP 8080 if the machine has a firewall.
+- `lan`: no `--domain`. Ask whether every new game may be shown to everyone on the network, so that
+  nobody needs a code; if so add `--open-games yes`. Tell the person to reserve the machine's address in the
+  router, and open TCP 8080 if the machine has a firewall.
 
 **Check:** the setup ends by running `./check.sh`; run it again any time, in `server/`. It must end
 with `Ready. Open …` and exit code 0. It plays the first seconds of a match with two players, then

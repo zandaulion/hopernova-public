@@ -21,7 +21,7 @@ together. No accounts, ads, chat or tracking. In 12 languages.
 
 ```bash
 git clone https://github.com/zandaulion/hopernova-public.git && cd hopernova-public/server
-./setup.sh --build        # asks four questions, starts everything, tests it
+./setup.sh --build        # asks a few questions, starts everything, tests it
 ```
 
 **This is the complete source code; only the sounds differ.** The licence of the official sounds

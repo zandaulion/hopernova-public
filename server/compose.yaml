@@ -19,6 +19,8 @@ services:
     <<: *safe
     image: ${GAME_IMAGE:-ghcr.io/zandaulion/hopernova-server}:${HOPERNOVA_VERSION:-latest}
     build: { context: .., dockerfile: server/Dockerfile, target: game }
+    environment:
+      OPEN_GAMES: ${OPEN_GAMES:-no}
     volumes:
       - data:/data
       - stats:/stats

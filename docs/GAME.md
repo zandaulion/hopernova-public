@@ -213,7 +213,9 @@ ship does not have to land on the line:
     get that many AI pilots, no cap on people, and the default goal and size.
 - **Open games.** If the server offers them (`open_games`, off at first), the host can choose
   OPEN TO EVERYONE instead of FRIENDS ONLY, before starting the game or at any time in it.
-  Every game starts with FRIENDS ONLY, and a new host starts with it again. Open games are
+  Every game starts with FRIENDS ONLY, and a new host starts with it again. Only where the server
+  says so (`usual_open`, for a home network) the screen starts with OPEN TO EVERYONE, and an open
+  game stays open when its host leaves. Open games are
   listed on PLAY WITH FRIENDS, with JOIN, and in the server's `live.json` for the website:
   code, goal, universe, people and time left, never names. Those waiting to start come first. A
   game is not listed while it is full, in its last minute, without late join, or while its host

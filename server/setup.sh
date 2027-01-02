@@ -7,6 +7,7 @@
 #   ./setup.sh --yes --mode lan --operator "Sam" --email sam@example.org
 #   ... --mode proxy --domain ...               you already have a web server for HTTPS
 #   TUNNEL_TOKEN=... ./setup.sh --yes --mode tunnel --domain ...    (a token is never an argument)
+#   --open-games yes|no   lan only: new games are listed for everyone on the network, no code needed
 #   --port N      where the web service listens for proxy and lan (default 8080)
 #   --build       build the images from this checkout instead of downloading them
 #   --no-start    only write .env
@@ -19,9 +20,9 @@ say() { printf '%s\n' "$*"; }
 saved() { [[ -f .env ]] && sed -n "s/^$1=//p" .env | tail -1 | sed -e 's/^"\(.*\)"$/\1/' || true; }
 
 mode="$(saved MODE)" domain="$(saved DOMAIN)" operator="$(saved OPERATOR_NAME)" email="$(saved CONTACT_EMAIL)"
-port="$(saved WEB_PORT)" token="${TUNNEL_TOKEN:-$(saved TUNNEL_TOKEN)}"
+port="$(saved WEB_PORT)" open_games="$(saved OPEN_GAMES)" token="${TUNNEL_TOKEN:-$(saved TUNNEL_TOKEN)}"
 [[ "$domain" == hopernova.example.org ]] && domain=""
-ask=1 build=0 start=1
+ask=1 build=0 start=1 open_asked=0
 while [[ $# -gt 0 ]]; do
 	case "$1" in
 		--yes) ask=0 ;;
@@ -30,6 +31,9 @@ while [[ $# -gt 0 ]]; do
 		--mode|--domain|--operator|--email|--port)
 			[[ $# -ge 2 ]] || die "$1 needs a value"
 			printf -v "${1#--}" '%s' "$2"; shift ;;
+		--open-games)
+			[[ $# -ge 2 ]] || die "$1 needs a value"
+			open_games="$2" open_asked=1; shift ;;
 		-h|--help) sed -n '2,/^set -euo/p' "$0" | sed -e '$d' -e 's/^# \{0,1\}//'; exit 0 ;;
 		*) die "unknown option $1 (see --help)" ;;
 	esac
@@ -50,6 +54,7 @@ if (( ask )); then
 	say "  lan     only on the network at home"
 	prompt mode "domain, tunnel, proxy or lan" "${mode:-domain}"
 	[[ "$mode" == lan ]] || prompt domain "Domain name players will open" "$domain"
+	[[ "$mode" != lan ]] || prompt open_games "Show every new game to everyone on this network, so that nobody needs a code? yes or no" "${open_games:-no}"
 	prompt operator "Your name or your group's, for the privacy page" "$operator"
 	prompt email "Contact e-mail, for the privacy page and certificates" "$email"
 	if [[ "$mode" == tunnel && -z "$token" ]]; then
@@ -64,6 +69,12 @@ if [[ "$mode" != lan ]]; then
 	[[ "$domain" =~ ^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$ ]] || die "'$domain' is not a domain name (example: play.example.org)"
 else
 	domain=""
+fi
+case "${open_games,,}" in y|yes) open_games=yes ;; n|no|"") open_games=no ;; *) die "open games: yes or no, not '$open_games'" ;; esac
+if [[ "$mode" != lan && "$open_games" == yes ]]; then
+	(( ! open_asked )) || die "--open-games is for a network at home (lan): here the whole internet would see the games. docs/SELF_HOSTING.md, \"Games everyone can join\""
+	open_games=no
+	say "Note: games are for friends only again: this server is not only for the network at home any more."
 fi
 [[ "$email" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]] || die "'$email' is not an e-mail address"
 [[ -n "$operator" ]] || die "an operator name is needed for the privacy page"
@@ -94,6 +105,7 @@ put TUNNEL_TOKEN "$([[ "$mode" == tunnel ]] && printf %s "$token" || true)"
 put WEB_BIND "$([[ "$mode" == lan ]] && echo 0.0.0.0 || echo 127.0.0.1)"
 put WEB_PORT "$port"
 # Own builds get names of their own, so that downloading a release never replaces them unnoticed.
+put OPEN_GAMES "$open_games"
 put GAME_IMAGE "$( (( build )) && echo hopernova-own/server || true)"
 put WEB_IMAGE "$( (( build )) && echo hopernova-own/web || true)"
 say "Wrote $(pwd)/.env"
@@ -102,6 +114,7 @@ if [[ "$mode" == lan ]]; then
 	if [[ -n "$ip" && ! "$ip" =~ ^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.) ]]; then
 		say "WARNING: this machine is on the internet ($ip). With 'lan' anybody there can open the game, without HTTPS."
 		say "         Docker opens the port even if ufw is on. Use --mode domain here."
+		[[ "$open_games" == no ]] || say "         Strangers would also see every new game and could join it: ./setup.sh --yes --open-games no"
 	fi
 fi
 (( start )) || exit 0

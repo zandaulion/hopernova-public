@@ -137,5 +137,31 @@ func _initialize() -> void:
 	check(join(7, "dev-g", a.code), "one more joins")
 	sv.on_leave(1)
 	check(a.host_slot == sv._slot_of(a, 7) and not a.open and codes().is_empty(), "the host leaves: the next one starts with friends only")
+
+	# A server for a home network: games are usually open.
+	sv.on_games(60)
+	check(net.last(60, "_zb_games")[0]["usual"] == false, "usually friends only")
+	tune('{"usual_open": true}')
+	sv.on_games(61)
+	check(net.last(61, "_zb_games")[0]["usual"] == false, "usual_open alone does nothing")
+	tune('{"open_games": true, "usual_open": true}')
+	sv.on_games(62)
+	check(net.last(62, "_zb_games")[0]["usual"] == true, "both: the screen starts with open to everyone")
+	var c := host(20, "dev-k")
+	check(not c.open, "but a game is open only when its host's phone says so")
+	sv.on_open(20, true)
+	check(join(21, "dev-l", c.code) and join(22, "dev-m", c.code), "two join")
+	sv.on_leave(20)
+	check(c.open and c.host_slot == sv._slot_of(c, 21), "the host leaves: an open one stays open")
+	c.players[sv._slot_of(c, 22)]["caps"] = 5
+	sv.on_leave(21)
+	check(c.host_slot == sv._slot_of(c, 22) and not c.open, "not with a host whose phone could not close it")
+	var e := host(23, "dev-n")
+	join(24, "dev-o", e.code)
+	sv.on_leave(23)
+	check(not e.open, "and one for friends only stays that")
+	check(MatchTuning.with_machine({}, true) == {"open_games": true, "usual_open": true}
+		and MatchTuning.with_machine({"usual_open": false}, true)["usual_open"] == false
+		and MatchTuning.with_machine({"nova_cost": 4}, false) == {"nova_cost": 4}, "OPEN_GAMES=yes is both, and the file goes before it")
 	DirAccess.remove_absolute(FILE)
 	done()

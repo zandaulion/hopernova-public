@@ -31,7 +31,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Build, start and play
-        run: server/setup.sh --yes --build --mode lan --operator "Test" --email test@example.org
+        run: server/setup.sh --yes --build --mode lan --open-games yes --operator "Test" --email test@example.org
       - name: The limits hold
         run: server/test-limits.sh
       - if: failure()
