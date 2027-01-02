@@ -141,8 +141,8 @@ a tunnel). `--test-duration=N` makes every match last N seconds, for testing.
 with their goal, size, people, AI pilots and time left; lobbies; people online) and
 `history.json`, one entry per UTC day for 400 days (matches started and finished, people, late
 joiners and how many of them took over an AI pilot, AI pilots, minutes played, peaks, goals and
-sizes). No room code, pilot name or install
-id is written.
+sizes). No pilot name or install id is written, and no room code but those of games their hosts
+opened to everyone (`open_games`, only while the server offers that).
 
 ### Limits
 

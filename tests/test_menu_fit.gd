@@ -59,7 +59,7 @@ func _process(_d: float) -> bool:
 	match step:
 		0:
 			# A headless window is 1280 square: hold each screen to a 1280x720 phone.
-			for bd in [hud._title_overlay, hud._upgrade_overlay, mh._menu, mh._pad, mh._lobby, hud.how_to]:
+			for bd in [hud._title_overlay, hud._upgrade_overlay, mh._menu, mh._pad, mh._lobby, mh._people, hud.how_to]:
 				(bd as Control).set_anchors_preset(Control.PRESET_TOP_LEFT)
 				(bd as Control).size = Vector2(1280, 720)
 			I18n.set_language(langs[li])
@@ -82,26 +82,48 @@ func _process(_d: float) -> bool:
 			mh.set_status(I18n.server("NO GAME WITH CODE BALO"))
 		3:
 			inside(mh._menu, "friends screen")
-			mh._open_pad()
+			mh.show_games({"on": true, "games": [], "again_s": 15})
+			mh._who_menu["everyone"].pressed.emit()
 		4:
+			inside(mh._menu, "friends screen, no open games")
+			var row := {"code": "MUMU", "goal": "race", "race_target": 5, "size": 1, "people": 9, "pilots": 10, "playing": false}
+			mh.show_games({"on": true, "games": [row, row, row.merged({"playing": true, "left_s": 840}, true), row], "again_s": 15})
+			mh.set_status("")
+		5:
+			inside(mh._menu, "friends screen, open games")
+			var shown: float = (mh._games_list.get_parent() as Control).size.y
+			var one: float = (mh._games_list.get_child(0) as Control).size.y
+			check(shown >= one * 2.0 + 8.0, "%s: two open games show without scrolling (%.0f px, a game has %.0f)" % [langs[li], shown, one])
+			for l: Label in mh._games_list.find_children("*", "Label", true, false):
+				var wide := l.get_theme_font("font").get_string_size(tr(l.text), HORIZONTAL_ALIGNMENT_LEFT, -1, l.get_theme_font_size("font_size")).x
+				if wide > l.size.x + 1.0:
+					check(false, "%s: '%s' is cut short in the list (%.0f of %.0f)" % [langs[li], l.text, wide, l.size.x])
+			mh.show_games({"on": false})
+			mh._open_pad()
+		6:
 			inside(mh._pad, "letter pad")
 			mh._close_pad(false)
 			mh.show_lobby("BALO")
-			mh.update_lobby(people, 0, 0, {"pilots": 4, "duration_s": 600, "goal": "race", "size": 3, "late_join": false})
-		5:
-			inside(mh._lobby, "lobby 4 host")
-			mh.update_lobby(crowd, 0, 0, {"pilots": 10, "duration_s": 600, "goal": "race", "size": 3, "late_join": false})
-		6:
-			inside(mh._lobby, "lobby 10 host")
-			mh.update_lobby(crowd, 0, 1, {"pilots": 10, "duration_s": 600, "goal": "race", "size": 3, "late_join": true})
+			mh.update_lobby(people, 0, 0, {"pilots": 4, "duration_s": 600, "goal": "race", "size": 3, "late_join": false, "open": true, "open_ok": true})
 		7:
+			inside(mh._lobby, "lobby 4 host")
+			mh.update_lobby(crowd, 0, 0, {"pilots": 10, "duration_s": 600, "goal": "race", "size": 3, "late_join": false, "open": true, "open_ok": true})
+		8:
+			inside(mh._lobby, "lobby 10 host")
+			mh.update_lobby(crowd, 0, 1, {"pilots": 10, "duration_s": 600, "goal": "race", "size": 3, "late_join": true, "open": true, "open_ok": true})
+		9:
 			inside(mh._lobby, "lobby 10 guest")
+			mh.update_lobby(crowd, 0, 0, {"pilots": 10, "open": true, "open_ok": true})
+			mh.open_people()
+			(mh._people_list.find_children("*", "Button", true, false)[0] as Button).pressed.emit()
+		10:
+			inside(mh._people, "people in this game")
 			mh.hide_all()
 			var prog = main.get_node("GameManager")._progression
 			prog.carried_relics.assign([1, 2, 3])
 			hud.update_progression(prog)
 			hud._toggle_upgrade_drawer()
-		8:
+		11:
 			var lbl: Label = hud._upgrade_carried_label
 			var box: Control = lbl.get_parent()
 			check(lbl.is_visible_in_tree() and lbl.text.contains("✧ 3"), "%s: the upgrades panel says 3 relics are on board" % langs[li])

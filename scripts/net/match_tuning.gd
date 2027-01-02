@@ -59,6 +59,11 @@ const RULES: Dictionary = {
 	"usual_late_join": {"is": true, "one_of": [true, false], "what": "New games: late joiners"},
 	"usual_powers": {"is": true, "one_of": [true, false], "what": "New games: powers"},
 
+	"open_games": {"is": false, "one_of": [true, false], "what": "Open games: hosts can let everyone join, and the games are listed (false: only by code)"},
+	"open_games_shown": {"is": 4, "from": 1, "to": 20, "what": "Open games: the most in the list"},
+	"open_games_again_s": {"is": 15, "from": 5, "to": 120, "what": "Open games: seconds until a phone asks for the list again"},
+	"open_games_left_s": {"is": 60, "from": 0, "to": 900, "what": "Open games: a match with less time left than this is not listed"},
+
 	"ai_easy_hop": {"is": 4.5, "from": 1.0, "to": 20.0, "what": "EASY pilots: speed between planets, in m/s"},
 	"ai_easy_cruise": {"is": 6.5, "from": 1.0, "to": 25.0, "what": "EASY pilots: speed between clusters, in m/s"},
 	"ai_easy_land": {"is": 3.6, "from": 0.5, "to": 30.0, "what": "EASY pilots: seconds to take a planet"},

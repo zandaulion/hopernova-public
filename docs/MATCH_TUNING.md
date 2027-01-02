@@ -93,6 +93,19 @@ own again.
 | `usual_late_join` | true | true, false | New games: late joiners |
 | `usual_powers` | true | true, false | New games: powers |
 
+## Open games
+
+A host can open a game to everyone. It is then in the list on PLAY WITH FRIENDS and in the
+server's `live.json` (which the official website shows), with its code. Every game starts for
+friends only. Changes count at once, also for games already open.
+
+| Setting | Usual | Allowed | What it is |
+|---|---|---|---|
+| `open_games` | false | true, false | Hosts can let everyone join, and the games are listed (false: only by code) |
+| `open_games_shown` | 4 | 1 to 20 | The most in the list |
+| `open_games_again_s` | 15 | 5 to 120 | Seconds until a phone asks for the list again |
+| `open_games_left_s` | 60 | 0 to 900 | A match with less time left than this is not listed |
+
 ## AI pilots
 
 | Setting | Usual | Allowed | What it is |

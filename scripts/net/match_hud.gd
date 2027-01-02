@@ -15,6 +15,11 @@ signal back_pressed
 signal rename_pressed
 signal board_pressed
 signal hangar_pressed
+## The friends screen is open and would like to know the open games.
+signal games_wanted
+## The host opens the game to everyone, or closes it.
+signal open_changed(on: bool)
+signal remove_pressed(slot: int)
 
 const DURATIONS: Array[int] = [300, 600, 900]
 const GOALS: Array[String] = ["clusters", "race", "planets"]
@@ -32,6 +37,30 @@ var _join_status: Label
 var _joining := false # the last thing tried was joining with a code: its messages show by the code
 var _host_btn: Button
 var _join_btn: Button
+var _jgap: Control
+
+# Open games: the list under the code, and the choice for a new game. Hidden until the server
+# says it has them.
+var _games_box: VBoxContainer
+var _games_list: VBoxContainer
+var _games_empty: Label
+var _games_on := false
+var _games_wait := 0.0 # seconds until the list is asked for again
+var _games_again := 15.0 # the server says how many
+var _busy := false
+var _who_menu: Dictionary = {} # the three places with FRIENDS ONLY / OPEN TO EVERYONE (_who_row)
+var _who_lobby: Dictionary = {}
+var _who_people: Dictionary = {}
+var _open_wanted := false
+var _open := false
+var _open_ok := false
+
+# Who is in the game: the host can send somebody away, in the lobby and in a match.
+var _people: Control
+var _people_list: VBoxContainer
+var _people_btn: Button
+var _remove_armed := -1
+var _can_remove := false
 
 var _lobby: Control
 var _lobby_code_boxes: Array[Label] = []
@@ -112,6 +141,7 @@ func build(hud: HUDController) -> void:
 	_build_bar()
 	_build_results()
 	_build_board()
+	_build_people()
 	hide_all()
 
 
@@ -122,6 +152,7 @@ func hide_all() -> void:
 	_bar.visible = false
 	_results.visible = false
 	_board.visible = false
+	_people.visible = false
 
 
 # --- Menu ----------------------------------------------------------------------------
@@ -135,6 +166,9 @@ func show_menu(pilot_name: String, status: String = "") -> void:
 	_name_label.text = I18n.t("YOU ARE  %s") % pilot_name
 	set_status(status)
 	set_busy(false)
+	_open_wanted = false # every game starts for friends only
+	_show_who(_who_menu, false, true)
+	_games_wait = 0.3 # an invite link goes first
 
 
 func is_menu_open() -> bool:
@@ -164,6 +198,9 @@ func set_status(text: String) -> void:
 
 
 func set_busy(busy: bool) -> void:
+	_busy = busy
+	for b in _games_list.find_children("*", "Button", true, false):
+		(b as Button).disabled = busy
 	_host_btn.disabled = busy
 	_join_btn.disabled = busy
 
@@ -225,6 +262,10 @@ func _build_menu() -> void:
 	var hgap := Control.new()
 	hgap.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	hcol.add_child(hgap)
+	_who_menu = _who_row(func(on: bool) -> void:
+		_open_wanted = on
+		_show_who(_who_menu, on, true))
+	hcol.add_child(_who_menu["box"])
 	_host_btn = MenuKit.solid(I18n.k("START!"), Vector2(0, 88), 28)
 	_host_btn.pressed.connect(func() -> void: host_pressed.emit())
 	hcol.add_child(_host_btn)
@@ -257,9 +298,22 @@ func _build_menu() -> void:
 	_join_status = MenuKit.label("", 18, Color(1.0, 0.7, 0.45), HORIZONTAL_ALIGNMENT_CENTER, true)
 	_join_status.visible = false
 	jcol.add_child(_join_status)
-	var jgap := Control.new()
-	jgap.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	jcol.add_child(jgap)
+	_games_box = MenuKit.vbox(8)
+	_games_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	jcol.add_child(_games_box)
+	_games_box.add_child(MenuKit.label(I18n.k("OPEN GAMES"), 17, MenuKit.CYAN))
+	_games_empty = MenuKit.label(I18n.k("NO OPEN GAMES. START ONE AND OTHERS CAN JOIN."), 17, MenuKit.MUTED, HORIZONTAL_ALIGNMENT_LEFT, true)
+	_games_box.add_child(_games_empty)
+	var gscroll := ScrollContainer.new()
+	gscroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	gscroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_games_box.add_child(gscroll)
+	_games_list = MenuKit.vbox(8)
+	_games_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	gscroll.add_child(_games_list)
+	_jgap = Control.new()
+	_jgap.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	jcol.add_child(_jgap)
 	_join_btn = MenuKit.solid(I18n.k("JOIN"), Vector2(0, 88), 28, MenuKit.CYAN, MenuKit.CYAN_SHADE, MenuKit.CYAN_INK)
 	_join_btn.pressed.connect(_emit_join)
 	jcol.add_child(_join_btn)
@@ -285,12 +339,97 @@ func _build_menu() -> void:
 	balance.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bottom.add_child(balance)
 	_set_code("")
+	show_games({})
+
+
+## The open games from the server (Net.games_received). {}: it could not be asked, so the list
+## stays as it was, or hidden.
+func show_games(info: Dictionary) -> void:
+	_games_wait = _games_again
+	if info.has("on"):
+		_games_on = bool(info["on"])
+		_games_again = clampf(float(info.get("again_s", 15)), 5.0, 600.0)
+		_games_wait = _games_again
+		for c in _games_list.get_children():
+			_games_list.remove_child(c)
+			c.queue_free()
+		for g in info.get("games", []):
+			if g is Dictionary and MatchServer.is_code(str(g.get("code", ""))):
+				_games_list.add_child(_game_row(g))
+	_games_empty.visible = _games_list.get_child_count() == 0
+	_games_box.visible = _games_on
+	(_who_menu["box"] as Control).visible = _games_on
+	_fit_join()
+
+
+## With the list there, JOIN shows only for a code that is filled in (the pad has its own).
+func _fit_join() -> void:
+	_jgap.visible = not _games_on
+	_join_btn.visible = not _games_on or _code.length() == 4
+
+
+func _game_row(g: Dictionary) -> Control:
+	var code := str(g["code"])
+	var card := MenuKit.card(Color(0.02, 0.06, 0.09, 0.8), Color(MenuKit.CYAN, 0.3), 14, Vector2(14, 5))
+	var row := MenuKit.hbox(14)
+	card.add_child(row)
+	row.add_child(MenuKit.label(code, 23, Color.WHITE))
+	var text := MenuKit.vbox(0, BoxContainer.ALIGNMENT_CENTER)
+	text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(text)
+	var size_id := clampi(int(g.get("size", 0)), 0, UniverseManager.SIZE_NAMES.size() - 1)
+	var when := I18n.t("WAITING TO START")
+	if bool(g.get("playing", false)):
+		when = I18n.t("%d MIN LEFT") % maxi(1, int(g.get("left_s", 0)) / 60)
+	for line in [[goal_text(str(g.get("goal", "")), int(g.get("race_target", 0))) + "  •  " + I18n.t(UniverseManager.SIZE_NAMES[size_id]), 15, MenuKit.INK],
+			[I18n.t("PEOPLE: %d") % int(g.get("people", 1)) + "  •  " + when, 14, MenuKit.MUTED]]:
+		var l := MenuKit.label(line[0], line[1], line[2])
+		l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		l.clip_text = true
+		text.add_child(l)
+	var join := MenuKit.solid(I18n.t("JOIN"), Vector2(104, 48), 17, MenuKit.CYAN, MenuKit.CYAN_SHADE, MenuKit.CYAN_INK)
+	join.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	join.disabled = _busy
+	join.pressed.connect(func() -> void:
+		_set_code(code)
+		_games_wait = minf(_games_wait, 3.0) # if it is gone, the list soon knows too
+		join_pressed.emit(code))
+	row.add_child(join)
+	return card
+
+
+## FRIENDS ONLY | OPEN TO EVERYONE, and a line on what the second one means.
+func _who_row(chosen: Callable) -> Dictionary:
+	var box := MenuKit.vbox(6)
+	var w: Array = MenuKit.well(4)
+	box.add_child(w[0])
+	var friends := MenuKit.segment(I18n.k("FRIENDS ONLY"), 15)
+	var everyone := MenuKit.segment(I18n.k("OPEN TO EVERYONE"), 15)
+	friends.pressed.connect(func() -> void: chosen.call(false))
+	everyone.pressed.connect(func() -> void: chosen.call(true))
+	w[1].add_child(friends)
+	w[1].add_child(everyone)
+	var note := MenuKit.label(I18n.k("EVERYONE SEES IT IN THE LIST OF OPEN GAMES AND CAN JOIN."), 14, MenuKit.GOLD, HORIZONTAL_ALIGNMENT_LEFT, true)
+	box.add_child(note)
+	return {"box": box, "friends": friends, "everyone": everyone, "note": note}
+
+
+func _show_who(who: Dictionary, on: bool, mine: bool) -> void:
+	_segment(who["friends"], not on, not mine)
+	_segment(who["everyone"], on, not mine)
+	(who["note"] as Control).visible = on
+
+
+## Whether the game about to start is for everyone (the choice on the friends screen).
+func wants_open() -> bool:
+	return _games_on and _open_wanted
 
 
 func _set_code(code: String) -> void:
 	_code = code.strip_edges().to_upper().left(4)
 	for i in range(_code_boxes.size()):
 		MenuKit.set_letter_box(_code_boxes[i], _code[i] if i < _code.length() else "", i == _code.length(), MenuKit.CYAN)
+	_fit_join()
 
 
 func _emit_join() -> void:
@@ -432,6 +571,9 @@ func back_pad() -> bool:
 	if _pad != null and _pad.visible:
 		_close_pad(false)
 		return true
+	if _people != null and _people.visible:
+		_people.visible = false
+		return true
 	return false
 
 
@@ -514,6 +656,13 @@ func update_lobby(players: Array, host_slot: int, my_slot: int, settings: Dictio
 	_late_join = bool(settings.get("late_join", _late_join))
 	_powers = bool(settings.get("powers", false))
 	_powers_ok = bool(settings.get("powers_ok", false))
+	_open = bool(settings.get("open", false))
+	# Closing stays possible after the server stopped offering open games.
+	_open_ok = bool(settings.get("open_ok", false)) or _open
+	_can_remove = _is_host and settings.has("open")
+	(_who_lobby["box"] as Control).visible = _open_ok
+	_show_who(_who_lobby, _open, _is_host)
+	(_who_lobby["note"] as Control).visible = false # no room for it here; START A NEW GAME and PEOPLE have it
 	var humans := 0
 	for p in players:
 		if not bool(p.get("ai", false)):
@@ -522,6 +671,7 @@ func update_lobby(players: Array, host_slot: int, my_slot: int, settings: Dictio
 	_pilots = int(settings.get("pilots", humans + int(settings.get("ai_count", _pilots - humans))))
 	_seat_args = [players, host_slot, my_slot]
 	_fill_seats(players, host_slot, my_slot)
+	_fill_people()
 	_summary.text = settings_summary()
 	_ai_count_label.text = str(_pilots)
 	for b in _stepper:
@@ -560,7 +710,8 @@ func _fill_seats(players: Array, host_slot: int, my_slot: int) -> void:
 		if not bool(p.get("online", true)):
 			badge.append(I18n.t("AWAY"))
 		_lobby_list.add_child(_seat_card(str(p.get("ship", ShipCatalog.DEFAULT)), row_color(p),
-			str(p.get("name", "")), " · ".join(badge), slot == my_slot, false, compact))
+			str(p.get("name", "")), " · ".join(badge), slot == my_slot, false, compact,
+			_can_remove and slot != my_slot and not bool(p.get("ai", false))))
 	var next_color := 0
 	for i in range(ai_seats):
 		# Colour 4 is violet: kept off the menus (the screens avoid purple).
@@ -593,7 +744,7 @@ func _copy_link() -> void:
 	_link_btn.text = I18n.t("LINK COPIED")
 
 
-func _seat_card(ship: String, col: Color, pilot_name: String, badge: String, mine: bool, ai_seat: bool, compact: bool) -> Control:
+func _seat_card(ship: String, col: Color, pilot_name: String, badge: String, mine: bool, ai_seat: bool, compact: bool, removable := false) -> Control:
 	var c := PanelContainer.new()
 	var sb := MenuKit.box(Color(0.05, 0.13, 0.18, 0.45 if ai_seat else 0.88),
 		Color(MenuKit.GOLD, 0.75) if mine else Color(MenuKit.INK, 0.2 if ai_seat else 0.16),
@@ -619,7 +770,82 @@ func _seat_card(ship: String, col: Color, pilot_name: String, badge: String, min
 	tag.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	tag.add_theme_stylebox_override("normal", MenuKit.box(Color(MenuKit.GOLD, 0.2) if mine else Color(1, 1, 1, 0.1), Color(0, 0, 0, 0), 10, 0, Vector2(8, 2)))
 	text.add_child(tag)
+	if removable:
+		var x := MenuKit.outline("✕", Vector2(44, 44), 17, Color(MenuKit.INK, 0.3))
+		x.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		x.tooltip_text = I18n.k("REMOVE")
+		x.pressed.connect(open_people)
+		row.add_child(x)
 	return c
+
+
+# --- Who is in the game ----------------------------------------------------------------
+
+func open_people() -> void:
+	_remove_armed = -1
+	_fill_people()
+	_people.visible = true
+
+
+func _build_people() -> void:
+	_people = _hud.build_modal_backdrop(self, Color(0.02, 0.05, 0.07, 0.97))
+	var page := MenuKit.vbox(20)
+	MenuKit.screen(_people, Vector4(56, 28, 56, 32)).add_child(page)
+	var top := MenuKit.hbox(20)
+	page.add_child(top)
+	var back_btn := MenuKit.back_button()
+	back_btn.pressed.connect(func() -> void: _people.visible = false)
+	top.add_child(back_btn)
+	top.add_child(MenuKit.label(I18n.k("PEOPLE IN THIS GAME"), 34, Color.WHITE))
+	_who_people = _who_row(func(on: bool) -> void: open_changed.emit(on))
+	page.add_child(_who_people["box"])
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	page.add_child(scroll)
+	_people_list = MenuKit.vbox(10)
+	_people_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(_people_list)
+
+
+## Only the host sees this screen; whoever stops being it is sent back to the game.
+func _fill_people() -> void:
+	_people_btn.visible = _can_remove and (_open_ok or _humans > 1)
+	if not _can_remove:
+		_people.visible = false
+	(_who_people["box"] as Control).visible = _open_ok
+	_show_who(_who_people, _open, true)
+	for c in _people_list.get_children():
+		_people_list.remove_child(c)
+		c.queue_free()
+	for p in (_seat_args[0] if not _seat_args.is_empty() else []):
+		var slot := int(p["slot"])
+		if bool(p.get("ai", false)) or slot == int(_seat_args[2]):
+			continue
+		var card := MenuKit.card(Color(0.05, 0.13, 0.18, 0.88), Color(MenuKit.INK, 0.16), 16, Vector2(18, 8))
+		var row := MenuKit.hbox(16)
+		card.add_child(row)
+		row.add_child(ShipCatalog.icon_rect(str(p.get("ship", ShipCatalog.DEFAULT)), row_color(p), 40))
+		var who := MenuKit.label(str(p.get("name", "")), 20, MenuKit.INK)
+		who.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(who)
+		if not bool(p.get("online", true)):
+			row.add_child(MenuKit.label(I18n.t("AWAY"), 15, MenuKit.MUTED))
+		# Two taps, so a stray touch sends nobody away.
+		var armed := _remove_armed == slot
+		var b := MenuKit.outline(I18n.t("TAP AGAIN") if armed else I18n.t("REMOVE"), Vector2(200, 52), 17,
+			MenuKit.GOLD if armed else Color(MenuKit.INK, 0.35))
+		b.pressed.connect(func() -> void:
+			if _remove_armed == slot:
+				_remove_armed = -1
+				remove_pressed.emit(slot)
+			else:
+				_remove_armed = slot
+			_fill_people())
+		row.add_child(b)
+		_people_list.add_child(card)
+	if _people_list.get_child_count() == 0:
+		_people_list.add_child(MenuKit.label(I18n.t("NOBODY ELSE IS HERE YET"), 18, MenuKit.MUTED))
 
 
 func _build_lobby() -> void:
@@ -674,6 +900,9 @@ func _build_lobby() -> void:
 	body.add_child(panel)
 	var rows := MenuKit.vbox(16)
 	panel.add_child(rows)
+
+	_who_lobby = _who_row(func(on: bool) -> void: open_changed.emit(on))
+	rows.add_child(_who_lobby["box"])
 
 	# Goal. Tapping FIRST TO N again steps N (3, 5, 8).
 	_goal_row = _setting_row(rows, I18n.k("GOAL:"))
@@ -942,6 +1171,9 @@ func set_compact(on: bool) -> void:
 	_clock_label.add_theme_font_size_override("font_size", HUDController.font_px(24 if on else 30))
 	_quit_btn.custom_minimum_size = Vector2(120, 44) if on else Vector2(170, 56)
 	_quit_btn.add_theme_font_size_override("font_size", HUDController.font_px(14 if on else 17))
+	_people_btn.custom_minimum_size = Vector2(104, 44) if on else Vector2(150, 56)
+	_people_btn.add_theme_font_size_override("font_size", HUDController.font_px(14 if on else 17))
+	_people_btn.reset_size()
 	_quit_btn.reset_size()
 	for row in _score_list.get_children():
 		row.queue_free()
@@ -1042,7 +1274,12 @@ func pop_score(slot: int, delta: int) -> void:
 		return
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
+	if _menu and _menu.visible and not _busy:
+		_games_wait -= delta
+		if _games_wait <= 0.0:
+			_games_wait = _games_again # the answer sets it anew
+			games_wanted.emit()
 	if _bar and _bar.visible:
 		var s := ceili(remaining_ms() / 1000.0)
 		_clock_label.text = "⏱ %d:%02d" % [s / 60, s % 60]
@@ -1086,6 +1323,7 @@ func _build_bar() -> void:
 	_score_box.add_child(_more_label)
 	var leave_row := HBoxContainer.new()
 	leave_row.alignment = BoxContainer.ALIGNMENT_END
+	leave_row.add_theme_constant_override("separation", 10)
 	_bar.add_child(leave_row)
 	_quit_btn = _button(I18n.k("✕ LEAVE"), Vector2(170, 56), 17, Color(0.59, 0.72, 0.80, 0.6), Color(0.08, 0.14, 0.18, 0.75))
 	_quit_btn.pressed.connect(func() -> void:
@@ -1097,6 +1335,10 @@ func _build_bar() -> void:
 			_quit_armed_ms = GameClock.msec()
 			_quit_btn.text = I18n.k("TAP AGAIN")
 			get_tree().create_timer(HUDController.TAP_AGAIN_MS / 1000.0).timeout.connect(func() -> void: _quit_btn.text = I18n.t("✕ LEAVE")))
+	_people_btn = _button(I18n.k("PEOPLE"), Vector2(150, 56), 17, Color(0.59, 0.72, 0.80, 0.6), Color(0.08, 0.14, 0.18, 0.75))
+	_people_btn.visible = false
+	_people_btn.pressed.connect(open_people)
+	leave_row.add_child(_people_btn)
 	leave_row.add_child(_quit_btn)
 	SoftGlow.attach(_bar, 0.6, Vector2(6.0, 0.0), 46) # behind the clock and scores
 

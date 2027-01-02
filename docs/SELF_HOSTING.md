@@ -128,7 +128,8 @@ All of these run in the folder with `setup.sh`:
 |---|---|
 | Is it well? | `./check.sh` |
 | What does it say? | `docker compose logs --tail 50` |
-| Who is playing? | `/stats/live.json` at your address: numbers only, no names |
+| Who is playing? | `/stats/live.json` at your address: numbers, no names, and the codes of games opened to everyone |
+| Let hosts open a game to everyone? | Off at first; `open_games=true`, see [MATCH_TUNING.md](MATCH_TUNING.md) |
 | Stop / start | `docker compose stop` / `docker compose up -d --wait` |
 | Remove it, results included | `docker compose down --volumes` |
 

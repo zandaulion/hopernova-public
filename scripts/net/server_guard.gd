@@ -13,7 +13,7 @@ extends RefCounted
 ## - new games: a server-wide rate, and a few per connection
 ## - wrong invite codes: a few per connection, then it is dropped; too many server-wide and
 ##   the answer says to wait (4900 codes are quick to try otherwise)
-## - the leaderboard: a few questions per connection, then one a second
+## - the leaderboard, and the list of open games: a few questions per connection, then one a second
 ## - at most MAX_PLAYING matches at once (AI pilots cost the server time)
 
 const MAX_PEERS := 300
@@ -27,7 +27,7 @@ const BAD_CODES_PER_PEER := 8
 const BAD_CODE_BURST := 60.0     # wrong codes server-wide before joins by unknown code pause
 const BAD_CODE_PER_S := 1.0
 const MAX_PLAYING := 60
-const BOARD_BURST := 5.0         # leaderboard questions a connection may ask at once
+const BOARD_BURST := 5.0         # questions for the leaderboard (or the open games) a connection may ask at once
 const BOARD_PER_S := 1.0         # and then per second; more get no answer
 
 ## peer -> {tokens, last_ms, since_ms, in_room, hosts, bad_codes}
@@ -49,7 +49,7 @@ func on_connect(peer: int) -> bool:
 	if _peers.size() >= MAX_PEERS:
 		return false
 	_peers[peer] = {"tokens": MSG_BURST, "last_ms": _now(), "since_ms": _now(), "in_room": false, "hosts": 0, "bad_codes": 0,
-		"board_tokens": BOARD_BURST, "board_ms": _now()}
+		"board_tokens": BOARD_BURST, "board_ms": _now(), "games_tokens": BOARD_BURST, "games_ms": _now()}
 	return true
 
 
@@ -106,16 +106,23 @@ func can_host(peer: int) -> bool:
 
 ## May this connection have the leaderboard (again)?
 func can_ask_board(peer: int) -> bool:
+	return _may_ask(peer, "board")
+
+
+## May this connection have the list of open games (again)?
+func can_ask_games(peer: int) -> bool:
+	return _may_ask(peer, "games")
+
+
+func _may_ask(peer: int, what: String) -> bool:
 	var p: Dictionary = _peers.get(peer, {})
 	if p.is_empty():
 		return false
 	var now := _now()
-	p["board_tokens"] = minf(BOARD_BURST, float(p["board_tokens"]) + float(now - int(p["board_ms"])) * 0.001 * BOARD_PER_S)
-	p["board_ms"] = now
-	if float(p["board_tokens"]) < 1.0:
-		return false
-	p["board_tokens"] = float(p["board_tokens"]) - 1.0
-	return true
+	var tokens := minf(BOARD_BURST, float(p[what + "_tokens"]) + float(now - int(p[what + "_ms"])) * 0.001 * BOARD_PER_S)
+	p[what + "_ms"] = now
+	p[what + "_tokens"] = tokens - 1.0 if tokens >= 1.0 else tokens
+	return tokens >= 1.0
 
 
 ## Are joins by an unknown code paused (too many wrong codes server-wide)?

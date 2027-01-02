@@ -40,6 +40,9 @@ signal relic_changed(id: int, pos: Vector3, state: int)
 signal purse_changed(purse: Dictionary)
 ## Somebody's power: {kind, slot, x, y, planets, ms}, or ours refused: {kind, slot, no}.
 signal power_used(info: Dictionary)
+## The open games: {on, games: [{code, goal, race_target, size, people, pilots, playing,
+## duration_s, left_s}], again_s}. Empty: the server could not be asked.
+signal games_received(info: Dictionary)
 
 const DEFAULT_URL := "ws://127.0.0.1:8130"
 ## Written at build time; not in git. Line 1: the match server's address. Line 2 (optional):
@@ -65,10 +68,13 @@ var in_room: bool = false
 
 var _peer: WebSocketMultiplayerPeer
 var _pending_hello: Array = []
+var _errand: String = "" # what the link was last opened or used for (_connect_then)
 var _pos_timer: float = 0.0
 ## Who we are in the room, for rejoining without the player doing anything.
 var _player_name: String = ""
 var _device_id: String = ""
+## This running copy of the game: two tabs of one browser have the same device id, not this.
+var _run: int = (Crypto.new().generate_random_bytes(4).decode_u32(0) & 0x7ffffffe) + 1
 var _ship: String = ShipCatalog.DEFAULT
 var _color: int = 0
 var _last_rx_ms: int = 0
@@ -90,11 +96,17 @@ func _ready() -> void:
 		if in_room:
 			_begin_reconnect()
 			return
+		if _errand == "games":
+			games_received.emit({}) # nobody pressed anything: no message
+			return
 		connection_failed.emit("CAN'T REACH THE GAME SERVER"))  # i18n
 	multiplayer.server_disconnected.connect(func() -> void:
 		_drop_peer()
 		if in_room:
 			_begin_reconnect()
+			return
+		if _errand == "games":
+			games_received.emit({})
 			return
 		disconnected.emit())
 
@@ -184,11 +196,30 @@ func request_board(device_id: String) -> void:
 	_connect_then(["board", "", device_id, ""])
 
 
+## The open games; they arrive as games_received. Connects just for it, and never gets in the
+## way of something the player asked for.
+func request_games() -> void:
+	if _peer == null and not in_room and not _reconnecting:
+		_connect_then(["games", "", "", ""])
+
+
+## The host opens the game to everyone (true) or only to friends with the code.
+func set_open(on: bool) -> void:
+	if _online() and in_room:
+		_zc_open.rpc_id(1, on)
+
+
+## The host sends a player away.
+func remove_player(slot: int) -> void:
+	if _online() and in_room:
+		_zd_remove.rpc_id(1, slot)
+
+
 ## What this phone understands beyond the oldest protocol (MatchServer._caps):
 ## 1 ship-to-ship messages, 2 the MICRO universe, 3 planet_guarded, 4 powers, 5 the match's numbers
-## (MatchTuning). Sent before the hello too, so the server
+## (MatchTuning), 6 open games and removing a player, 7 one seat for two tabs. Sent before the hello too, so the server
 ## knows it when deciding whether this phone may join a MICRO game.
-const CAPS := 5
+const CAPS := 7
 ## Opening the link takes longer while a slow phone is still drawing its first frames.
 const FIRST_HANDSHAKE_S := 10.0
 
@@ -276,6 +307,7 @@ func _online() -> bool:
 
 func _connect_then(hello: Array) -> void:
 	_pending_hello = hello
+	_errand = str(hello[0])
 	if _online():
 		_on_connected()
 		return
@@ -286,7 +318,9 @@ func _connect_then(hello: Array) -> void:
 	var err := _peer.create_client(server_url())
 	if err != OK:
 		_peer = null
-		if not _reconnecting:
+		if _errand == "games":
+			games_received.emit({})
+		elif not _reconnecting:
 			connection_failed.emit("CAN'T REACH THE GAME SERVER")  # i18n
 		return
 	multiplayer.multiplayer_peer = _peer
@@ -299,8 +333,11 @@ func _on_connected() -> void:
 	_pending_hello = []
 	if str(h[0]) == "board":
 		_sv_board.rpc_id(1, str(h[2]))
+	elif str(h[0]) == "games":
+		_za_games.rpc_id(1)
 	else:
 		_xs_caps.rpc_id(1, CAPS)
+		_ze_run.rpc_id(1, _run, _reconnecting)
 		_sv_hello.rpc_id(1, str(h[0]), str(h[1]), str(h[2]), str(h[3]))
 
 
@@ -414,6 +451,7 @@ func _on_app_resumed() -> void:
 			return # resume, focus and the frame gap all fire together: one resync is enough
 		_last_rx_ms = Time.get_ticks_msec()
 		_answer_by_ms = _last_rx_ms + RESUME_ANSWER_MS
+		_ze_run.rpc_id(1, _run, true)
 		_sv_hello.rpc_id(1, "join", _player_name, _device_id, room_code)
 	else:
 		_begin_reconnect()
@@ -582,8 +620,14 @@ func _cl_tick(remaining_ms: int, away: PackedInt32Array) -> void:
 func _cl_board(rows: Array) -> void:
 	_touch()
 	board_received.emit(rows)
-	if not in_room and _pending_hello.is_empty():
-		_drop_peer.call_deferred() # only connected to fetch the board
+	_hang_up_after("board")
+
+
+## Only connected to fetch something: done, unless the player has pressed something since.
+func _hang_up_after(errand: String) -> void:
+	(func() -> void:
+		if _errand == errand and not in_room and _pending_hello.is_empty():
+			_drop_peer()).call_deferred()
 
 
 # Trap planets. Godot numbers RPCs by sorted name, so these are named to sort after every
@@ -675,3 +719,43 @@ func _yd_purse(purse: Dictionary) -> void:
 func _ye_power(info: Dictionary) -> void:
 	_touch()
 	power_used.emit(info)
+
+
+# Open games, and removing a player: named _z to sort after all the others.
+@rpc("any_peer", "call_remote", "reliable")
+func _za_games() -> void:
+	if _ok():
+		server.on_games(multiplayer.get_remote_sender_id())
+
+
+@rpc("authority", "call_remote", "reliable")
+func _zb_games(info: Dictionary) -> void:
+	_touch()
+	games_received.emit(info)
+	_hang_up_after("games")
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _zc_open(on: bool) -> void:
+	if _ok():
+		server.on_open(multiplayer.get_remote_sender_id(), on)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _zd_remove(slot: int) -> void:
+	if _ok():
+		server.on_remove(multiplayer.get_remote_sender_id(), slot)
+
+
+# One seat for two tabs of the same browser.
+@rpc("any_peer", "call_remote", "reliable")
+func _ze_run(run: int, back: bool) -> void:
+	if _ok():
+		server.on_run(multiplayer.get_remote_sender_id(), run, back)
+
+
+## The same player joined this game in another tab, which has the ship now.
+@rpc("authority", "call_remote", "reliable")
+func _zf_elsewhere() -> void:
+	if in_room:
+		_give_up("YOU ARE PLAYING IN ANOTHER TAB")  # i18n

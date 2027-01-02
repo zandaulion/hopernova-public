@@ -6,7 +6,8 @@ extends RefCounted
 ## into the folder given with --stats=<dir>:
 ##   live.json     what is happening now, rewritten every SAMPLE_S seconds
 ##   history.json  one entry per UTC day, kept for HISTORY_DAYS days
-## Counts only: no room codes (a code lets anyone join), no pilot names, no device ids.
+## Counts only: no pilot names, no device ids, and no room codes (a code lets anyone join)
+## except, in live.json, those of games their hosts opened to everyone.
 ## Without --stats nothing is kept or written.
 
 const SAMPLE_S := 10.0

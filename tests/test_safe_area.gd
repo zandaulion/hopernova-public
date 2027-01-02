@@ -72,6 +72,9 @@ func _process(_d: float) -> bool:
 			clear(hud._gameplay_hud, "the HUD")
 			clear(hud.match_hud._bar, "the match clock")
 			check(absf(hud._minimap.get_global_rect().position.x - NOTCH) < 1.0, "the minimap starts where the safe part does")
+			hud.power_panel.open()
+			clear(hud.power_panel, "the power buttons")
+			hud.power_panel.visible = false
 			hud._set_map_expanded(true)
 		12:
 			var bd := hud._map_backdrop.get_global_rect()

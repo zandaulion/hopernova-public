@@ -211,6 +211,18 @@ ship does not have to land on the line:
   - Phones send the settings as a dictionary (`_xs_settings`, `_xs_start`). Phones from
     before these settings still send an AI count (`_sv_settings`, `_sv_start`): their rooms
     get that many AI pilots, no cap on people, and the default goal and size.
+- **Open games.** If the server offers them (`open_games`, off at first), the host can choose
+  OPEN TO EVERYONE instead of FRIENDS ONLY, before starting the game or at any time in it.
+  Every game starts with FRIENDS ONLY, and a new host starts with it again. Open games are
+  listed on PLAY WITH FRIENDS, with JOIN, and in the server's `live.json` for the website:
+  code, goal, universe, people and time left, never names. Those waiting to start come first. A
+  game is not listed while it is full, in its last minute, without late join, or while its host
+  is away. Closing it takes it off the list; who already saw the code can still use it. Phones
+  before this (`_xs_caps` under 6) can't open a game, but can join one with its code.
+- **Removing a player.** The host can send somebody away: ✕ on their card in the lobby, or
+  PEOPLE under the scores in a match, then REMOVE twice. That phone can't come back to this
+  game. In a match an AI pilot takes over the ship and planets, and so it does for somebody who
+  leaves an open game, so the seat is free for the next one.
 - **The numbers below** (prices, times, sizes, fuel, AI pilots, what a new game starts with) are
   the usual ones. The server can have others: [MATCH_TUNING.md](MATCH_TUNING.md).
 - **Powers** (`scripts/net/match_powers.gd`; the server decides everything):
@@ -254,6 +266,10 @@ ship does not have to land on the line:
   pressed LEAVE, even if AI pilots are still in it.
   A person who joins a running match takes over the AI pilot with the fewest planets
   (its slot, colour, planets and clusters); with no AI pilot left, they get a free slot.
+- **Two tabs, one seat:** two tabs of one browser are the same player. The tab that joined last
+  flies the ship; the other goes back to the menu (*YOU ARE PLAYING IN ANOTHER TAB*). A game says
+  which running copy it is before each hello (`_ze_run`), and the server refuses an automatic
+  return from another copy (`_zf_elsewhere`, games at caps 7); pressing join there moves the seat.
 - **Ship to ship:**
   - *Defend by presence:* a planet whose owner's ship (person or AI) is inside its pull
     cannot be taken. The server refuses the claim and tells the claimer who is defending it

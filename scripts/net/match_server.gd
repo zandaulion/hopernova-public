@@ -73,6 +73,11 @@ const CAPS_POWERS := 4
 ## From this level a phone takes the match's numbers from the server (MatchTuning). With an older
 ## one in the room, those that phones show stay as usual.
 const CAPS_TUNING := 5
+## From here on a game says which running copy of itself it is (on_run).
+const CAPS_RUN := 7
+## Connection -> {run, back}: which running copy of the game it is (a browser can have one in
+## each tab, all with the same device id), and whether its next hello is an automatic return.
+var _runs: Dictionary = {}
 ## The oldest game this server still plays with. Below it a phone is told to update instead of
 ## failing in odd ways. Raise it only for a change older games cannot follow (0: all may play).
 const OLDEST_CAPS := 0
@@ -130,6 +135,10 @@ class Room:
 	var size_id: int = UniverseManager.SIZE_MEDIUM
 	var late_join: bool = true
 	var want_powers: bool = true # the host's setting; see _powers_on
+	## Listed for everyone to join. Only the host turns it on, and a new host starts with it off.
+	var open: bool = false
+	var opened_ms: int = 0
+	var removed: Dictionary = {} # device ids the host sent away: they cannot come back
 	var powers: MatchPowers # during a match with powers, else null
 	var tuning := MatchTuning.new() # of the match in play; before one, as the file was when it opened
 	## Set by an old phone's host (it sends an AI count, not pilots): that many AI pilots,
@@ -221,6 +230,10 @@ func on_hello(peer: int, action: String, player_name: String, device_id: String,
 	else:
 		return
 
+	if device_id != "" and room.removed.has(device_id):
+		_tell(peer, "THE HOST REMOVED YOU FROM THIS GAME")  # i18n
+		return
+
 	# A phone that was here before (same device) gets its old slot back.
 	var slot := -1
 	var newcomer_in_match := false
@@ -251,7 +264,7 @@ func on_hello(peer: int, action: String, player_name: String, device_id: String,
 			while room.players.size() >= spots and not _ai_slots(room).is_empty():
 				_drop_one_bot(room) # people come before AI pilots
 		elif not _ai_slots(room).is_empty():
-			slot = _take_over_bot(room, peer, player_name, device_id)
+			slot = _take_over_bot(room, peer, player_name, device_id, _slot_left_by(room, device_id))
 			took_over = slot != -1
 		if slot == -1:
 			if room.players.size() >= Factions.MAX:
@@ -270,22 +283,34 @@ func on_hello(peer: int, action: String, player_name: String, device_id: String,
 				room.spawn_cluster[slot] = _pick_spawn(room)
 	else:
 		var old_peer := int(room.players[slot]["peer"])
+		var seat_run := int(room.players[slot].get("run", 0))
+		var me: Dictionary = _runs.get(peer, {})
+		var other_tab := old_peer != 0 and old_peer != peer and seat_run != 0 \
+				and not me.is_empty() and int(me["run"]) != seat_run
+		if other_tab and bool(me["back"]):
+			# The same player went on in another tab: only a person's choice moves the seat,
+			# or the two tabs would take it from each other for ever.
+			_net.rpc_id(peer, "_zf_elsewhere")
+			return
 		if old_peer != 0 and old_peer != peer:
 			_peer_room.erase(old_peer) # its old link is dead; this one replaces it
 			guard.set_in_room(old_peer, false) # and is dropped if it stays on, like any idle one
+			if other_tab and int(_caps.get(old_peer, 0)) >= CAPS_RUN:
+				_net.rpc_id(old_peer, "_zf_elsewhere")
 		room.players[slot]["peer"] = peer
 		room.players[slot]["name"] = player_name
 		room.players[slot]["away_ms"] = 0
 		room.players[slot]["left"] = false
 	room.players[slot]["name"] = _unique_name(room, slot, player_name)
 	room.players[slot]["caps"] = int(_caps.get(peer, 0))
+	room.players[slot]["run"] = int(_runs.get(peer, {}).get("run", 0))
 	if newcomer_in_match:
 		stats.late_join(took_over)
 	_peer_room[peer] = room.code
 	guard.set_in_room(peer, true)
 	room.touched_ms = GameClock.msec()
 	if _human_count(room) == 1 or not room.players.has(room.host_slot) or _is_ai(room, room.host_slot):
-		room.host_slot = slot # a new room, or its host is long gone
+		_set_host(room, slot) # a new room, or its host is long gone
 	log_line("room %s: slot %d joined (%d players)" % [room.code, slot, room.players.size()])
 
 	_net.rpc_id(peer, "_cl_joined", room.code, slot)
@@ -302,12 +327,19 @@ func on_hello(peer: int, action: String, player_name: String, device_id: String,
 ## The link dropped without a goodbye: keep the slot, the phone will most likely be back.
 func on_peer_left(peer: int) -> void:
 	_caps.erase(peer)
+	_runs.erase(peer)
 	_detach(peer, false)
 
 
 ## A phone tells what it understands (see _caps).
 func on_caps(peer: int, level: int) -> void:
 	_caps[peer] = clampi(level, 0, 9)
+
+
+## A game says, before each hello, which running copy of itself it is (any number, new at each
+## start), and whether it comes back by itself after a lost link or a player asked to join.
+func on_run(peer: int, run: int, back: bool) -> void:
+	_runs[peer] = {"run": run, "back": back}
 
 
 ## Could this be a room code? Right length, consonant + vowel twice.
@@ -345,6 +377,8 @@ func _detach(peer: int, explicit: bool) -> void:
 		room.players[slot]["left"] = explicit
 		if explicit and room.powers != null:
 			room.powers.drop(slot)
+		if explicit and room.open and _human_count(room) > 1:
+			_hand_to_bot(room, slot) # the seat is free for the next one
 	log_line("room %s: slot %d %s" % [code, slot, "left" if explicit else "dropped out"])
 	if _human_count(room) == 0 or _everyone_left(room):
 		_close(room) # only AI pilots would be left playing
@@ -358,8 +392,94 @@ func _detach(peer: int, explicit: bool) -> void:
 func _pass_host(room: Room) -> void:
 	for s in _sorted_slots(room):
 		if int(room.players[s]["peer"]) != 0:
-			room.host_slot = int(s)
+			_set_host(room, int(s))
 			return
+
+
+## A game is open because its host said so: a new host decides anew.
+func _set_host(room: Room, slot: int) -> void:
+	if room.host_slot != slot:
+		room.host_slot = slot
+		room.open = false
+
+
+## The host opens the game to everyone, or closes it again, at any time.
+func on_open(peer: int, on: bool) -> void:
+	var room := _room_of(peer)
+	if room == null or _slot_of(room, peer) != room.host_slot or room.open == on:
+		return
+	if on and not tuning().yes("open_games"):
+		return
+	room.open = on
+	room.opened_ms = GameClock.msec()
+	log_line("room %s: %s" % [room.code, "open to everyone" if on else "friends only"])
+	_send_lobby(room)
+
+
+## The host sends a player away, in the lobby or in a match. The phone's link is cut; when it
+## tries to come back it hears why (so this works with every older game too).
+func on_remove(peer: int, slot: int) -> void:
+	var room := _room_of(peer)
+	if room == null or _slot_of(room, peer) != room.host_slot or slot == room.host_slot:
+		return
+	if not room.players.has(slot) or _is_ai(room, slot):
+		return
+	var gone := int(room.players[slot]["peer"])
+	var device := str(room.players[slot]["device"])
+	if device != "":
+		room.removed[device] = true
+	if room.state == "playing":
+		if room.powers != null:
+			room.powers.drop(slot)
+		_hand_to_bot(room, slot, false)
+	else:
+		room.players.erase(slot)
+	log_line("room %s: slot %d removed by the host" % [room.code, slot])
+	if gone != 0:
+		_peer_room.erase(gone)
+		guard.set_in_room(gone, false)
+		guard.kicked[gone] = "removed by the host"
+		_kick(gone)
+	_send_lobby(room)
+
+
+## The games anyone may join, the best first: those waiting to start, then those with the most
+## people, then the newest. No names and no device ids, only what there is to choose by.
+func open_games() -> Array:
+	var now := tuning()
+	if not now.yes("open_games"):
+		return []
+	var rows: Array = []
+	for r in _rooms.values():
+		var room := r as Room
+		var people := _human_count(room)
+		if not room.open or not _host_connected(room) or people >= room.pilots:
+			continue
+		var playing := room.state == "playing"
+		if playing and (not room.late_join or _remaining_ms(room) < now.ms("open_games_left_s") \
+				or (_ai_slots(room).is_empty() and room.players.size() >= Factions.MAX)):
+			continue
+		rows.append({"code": room.code, "goal": room.goal, "race_target": race_target_of(room), "size": room.size_id,
+			"people": people, "pilots": room.pilots, "playing": playing, "duration_s": room.duration_s,
+			"left_s": int(_remaining_ms(room) / 1000), "at": room.opened_ms})
+	rows.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if a["playing"] != b["playing"]:
+			return b["playing"]
+		if a["people"] != b["people"]:
+			return a["people"] > b["people"]
+		return a["at"] > b["at"])
+	rows = rows.slice(0, now.count("open_games_shown"))
+	for row in rows:
+		row.erase("at")
+	return rows
+
+
+## A phone on the friends screen asks what it could join.
+func on_games(peer: int) -> void:
+	guard.ensure(peer)
+	if guard.can_ask_games(peer):
+		_net.rpc_id(peer, "_zb_games", {"on": tuning().yes("open_games"), "games": open_games(),
+			"again_s": tuning().count("open_games_again_s")})
 
 
 ## The host changed the match settings in the lobby: everyone sees them. This is the old
@@ -483,6 +603,7 @@ func _settings_of(room: Room) -> Dictionary:
 		"pilots": room.pilots, "goal": room.goal, "race_target": room.race_target,
 		"size": room.size_id, "late_join": room.late_join,
 		"powers": room.want_powers, "powers_ok": _all_know_powers(room),
+		"open": room.open, "open_ok": tuning().yes("open_games"),
 		"usual": room.tuning.usual_settings()}
 
 
@@ -959,7 +1080,7 @@ func _end_match(room: Room) -> void:
 		if room.players.has(room.host_slot):
 			_pass_host(room)
 		else:
-			room.host_slot = _human_slots(room)[0]
+			_set_host(room, _human_slots(room)[0])
 	_send_lobby(room)
 
 
@@ -983,7 +1104,7 @@ func _expire_away(room: Room, now: int) -> void:
 			_pass_host(room)
 			changed = true
 	else:
-		room.host_slot = _human_slots(room)[0]
+		_set_host(room, _human_slots(room)[0])
 		changed = true
 	if changed:
 		_send_lobby(room)
@@ -1147,8 +1268,8 @@ func _close(room: Room) -> void:
 	log_line("room %s closed" % room.code)
 
 
-## What the dashboard shows of the server right now. Counts only: no room codes (a code
-## lets anyone join), no names, no device ids.
+## What the dashboard shows of the server right now: counts, no names, no device ids, and no
+## room codes (a code lets anyone join) but those of the games their hosts opened to everyone.
 func live_stats() -> Dictionary:
 	var matches: Array = []
 	var lobbies := 0
@@ -1169,7 +1290,8 @@ func live_stats() -> Dictionary:
 	# Longest-running first, so the list does not reshuffle between refreshes.
 	matches.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		return int(a["duration_s"]) - int(a["remaining_s"]) > int(b["duration_s"]) - int(b["remaining_s"]))
-	return {"matches": matches, "lobbies": lobbies, "people_in_lobbies": in_lobbies, "people_online": online}
+	return {"matches": matches, "lobbies": lobbies, "people_in_lobbies": in_lobbies, "people_online": online,
+		"open_on": tuning().yes("open_games"), "open_games": open_games()}
 
 
 # --- Helpers -------------------------------------------------------------------------
@@ -1337,10 +1459,9 @@ func on_wear(peer: int, ship: String, color: int) -> void:
 ## Someone joins a match that is running and an AI pilot is flying: the newcomer takes over
 ## its ship. Same slot, so its colour, planets and clusters, starting at the cluster it was
 ## nearest. The AI pilot with the least (clusters, then planets) is the one handed over, so a
-## late joiner gets a start, not the lead. Returns the slot.
-func _take_over_bot(room: Room, peer: int, player_name: String, device_id: String) -> int:
-	var rows := _ranking(room)
-	var pick := -1
+## late joiner gets a start, not the lead. Returns the slot. `pick`: that one (_slot_left_by).
+func _take_over_bot(room: Room, peer: int, player_name: String, device_id: String, pick := -1) -> int:
+	var rows := _ranking(room) if pick < 0 else []
 	for i in range(rows.size() - 1, -1, -1):
 		var r: Dictionary = rows[i]
 		if bool(r["ai"]):
@@ -1369,6 +1490,30 @@ func _take_over_bot(room: Room, peer: int, player_name: String, device_id: Strin
 		"color_locked": true}
 	log_line("room %s: slot %d took over from an AI pilot" % [room.code, pick])
 	return pick
+
+
+## The other way round: an AI pilot flies on for a person who left an open game or was removed,
+## with the same ship, colour and planets, until somebody else joins (or the same one returns).
+func _hand_to_bot(room: Room, slot: int, may_return := true) -> void:
+	var old: Dictionary = room.players[slot]
+	_use_room(room)
+	room.players[slot] = {"name": "", "device": "", "peer": 0, "x": old["x"], "y": old["y"], "vx": 0.0, "vy": 0.0,
+		"pos_ms": 0, "away_ms": 0, "left": false, "seen_over": true, "ai": true, "ship": str(old.get("ship", ShipCatalog.DEFAULT)),
+		"color": _color_of(room, slot), "was": str(old["device"]) if may_return else ""}
+	room.players[slot]["name"] = _unique_name(room, slot, PlayerIdentity.name_for(str(_rng.randi())))
+	var from := Vector3(float(old["x"]), float(old["y"]), 0.0)
+	if int(old["pos_ms"]) == 0: # it never said where it was
+		from = room.gen.clusters[int(room.spawn_cluster.get(slot, 0))]["center"]
+	room.bots[slot] = MatchBot.new(slot, room.tuning.ai_skill(room.ai_skill), from)
+	_sync_bot(room, room.bots[slot])
+
+
+## The slot an AI pilot flies for this phone since it left, or -1.
+func _slot_left_by(room: Room, device_id: String) -> int:
+	for s in _ai_slots(room):
+		if device_id != "" and str(room.players[s].get("was", "")) == device_id:
+			return int(s)
+	return -1
 
 
 ## Takes out the AI pilot in the highest slot (in the lobby only: in a match it holds planets).

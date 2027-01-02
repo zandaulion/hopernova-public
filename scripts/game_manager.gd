@@ -1461,6 +1461,10 @@ func _setup_multiplayer() -> void:
 	mh.board_pressed.connect(func() -> void:
 		mh.show_board_loading()
 		_net.request_board(_identity.device_id))
+	mh.games_wanted.connect(_net.request_games)
+	_net.games_received.connect(mh.show_games)
+	mh.open_changed.connect(_net.set_open)
+	mh.remove_pressed.connect(_net.remove_player)
 	_net.board_received.connect(func(rows: Array) -> void: mh.show_board(rows))
 	mh.leave_pressed.connect(_leave_friends)
 
@@ -1508,6 +1512,8 @@ func _setup_multiplayer() -> void:
 			if not _server_has_powers:
 				settings.erase("powers")
 			_net.send_settings(chosen)
+			if mh.wants_open():
+				_net.set_open(true)
 		mh.update_lobby(players, host_slot, _net.my_slot, settings))
 	_net.match_started.connect(_on_match_started)
 	_net.planet_owner_changed.connect(func(pid: int, owner: int) -> void:
